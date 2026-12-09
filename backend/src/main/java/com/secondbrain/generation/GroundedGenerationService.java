@@ -2,6 +2,7 @@ package com.secondbrain.generation;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.secondbrain.config.OllamaStatusService;
 import com.secondbrain.config.PersistentVectorStore;
 import com.secondbrain.dto.CitationDto;
 import com.secondbrain.dto.QueryRequest;
@@ -28,10 +29,14 @@ public class GroundedGenerationService {
     private static final String REFUSAL_MESSAGE =
             "I cannot find sufficient evidence in your uploaded study notes to answer this question. Please upload relevant notes or refine your query.";
 
+    private static final String OLLAMA_OFFLINE_MESSAGE =
+            "The local offline AI engine (Ollama) is currently offline or unreachable. Please start Ollama locally, or switch to **Online** or **Auto** mode (with an Online API key configured in Online Setup).";
+
     private final ChatModel chatModel;
     private final QueryLogRepository queryLogRepository;
     private final OnlineAiService onlineAiService;
     private final PersistentVectorStore persistentVectorStore;
+    private final OllamaStatusService ollamaStatusService;
     private final ObjectMapper objectMapper;
 
     @Value("${app.rag.similarity-threshold:0.40}")
@@ -44,7 +49,7 @@ public class GroundedGenerationService {
     STRICT GROUNDING RULES:
     1. Answer ONLY using facts, definitions, and terms present in the provided excerpts. Do NOT fabricate external facts.
     2. Be tolerant of minor spelling mistakes, OCR noise, or broken spacing in handwritten/scanned excerpts, and match common course/subject acronyms (such as TOC, TAFL, DFA, NFA, DBMS, OS) when they clearly match the topic of the excerpts or file name.
-    3. If the provided excerpts contain relevant facts, definitions, formulas, headings, or partial answers related to the question, you MUST summarize and explain what is in the notes clearly and cite [File: XYZ.pdf, Page N] (or [Earlier Chat: Title]).
+    3. If the provided excerpts contain relevant facts, definitions, formulas, headings, or partial answers related to the question, you MUST summarize and explain what is in the notes clearly in natural prose without inserting bracketed [File: ..., Page ...] tags.
     4. ONLY if the provided excerpts are completely unrelated and contain zero relevant information at all, state clearly:
        "The provided study notes do not contain sufficient information to answer this question."
     5. Use Conversation History ONLY to understand what the user is referring to (e.g. "point 2" or "that topic"), never as a substitute for facts in the excerpts.
@@ -64,11 +69,13 @@ public class GroundedGenerationService {
     public GroundedGenerationService(ChatModel chatModel,
                                      QueryLogRepository queryLogRepository,
                                      OnlineAiService onlineAiService,
-                                     PersistentVectorStore persistentVectorStore) {
+                                     PersistentVectorStore persistentVectorStore,
+                                     OllamaStatusService ollamaStatusService) {
         this.chatModel = chatModel;
         this.queryLogRepository = queryLogRepository;
         this.onlineAiService = onlineAiService;
         this.persistentVectorStore = persistentVectorStore;
+        this.ollamaStatusService = ollamaStatusService;
         this.objectMapper = new ObjectMapper();
     }
 
@@ -225,6 +232,18 @@ public class GroundedGenerationService {
             return runOnlineSync(queryId, userId, threadId, docFilter, query, chunks, recentTurns, retrievalMs, effectiveMode, request, false, null, Collections.emptyList());
         }
 
+        if (!ollamaStatusService.isOllamaReachable()) {
+            if (isAuto && request != null && onlineAiService.hasApiKey(request.getOnlineApiKey())) {
+                String note = "Local offline engine (Ollama) is currently offline; answered using Online AI.";
+                return runOnlineSync(queryId, userId, threadId, docFilter, query, Collections.emptyList(), recentTurns, retrievalMs, effectiveMode, request, true, note, Collections.emptyList());
+            }
+            logQuery(queryId, userId, threadId, docFilter, query, OLLAMA_OFFLINE_MESSAGE, Collections.emptyList(), retrievalMs, 0.0, true, 0.0, effectiveMode);
+            QueryResponse resp = new QueryResponse(queryId, OLLAMA_OFFLINE_MESSAGE, Collections.emptyList(), retrievalMs, 0.0, true, 0.0, effectiveMode);
+            resp.setResolvedMode("OFFLINE");
+            resp.setAutoFallbackUsed(false);
+            return resp;
+        }
+
         if (chunks == null || chunks.isEmpty()) {
             if (isAuto) {
                 String note = "No matching passages were found in your offline PDFs or past offline chats.";
@@ -322,6 +341,18 @@ public class GroundedGenerationService {
         boolean isOnline = request != null && "ONLINE".equalsIgnoreCase(request.getMode());
         boolean isAuto = request != null && "AUTO".equalsIgnoreCase(request.getMode());
 
+        if (!isOnline && !ollamaStatusService.isOllamaReachable()) {
+            if (isAuto && request != null && onlineAiService.hasApiKey(request.getOnlineApiKey())) {
+                String offlineNote = "Local offline engine (Ollama) is currently offline; answered using Online AI.";
+                streamOnlineAnswer(emitter, queryId, userId, threadId, threadTitle, docFilter, query,
+                        Collections.emptyList(), recentTurns, retrievalMs, studyMode, request, true, offlineNote, Collections.emptyList());
+                return emitter;
+            }
+            streamImmediateText(emitter, queryId, userId, threadId, threadTitle, docFilter, query,
+                    OLLAMA_OFFLINE_MESSAGE, retrievalMs, effectiveMode, true, "OFFLINE", false);
+            return emitter;
+        }
+
         if (!isOnline && (chunks == null || chunks.isEmpty())) {
             if (isAuto) {
                 String offlineNote = "No matching passages were found in your offline PDFs or past offline chats.";
@@ -344,18 +375,9 @@ public class GroundedGenerationService {
                         "autoFallbackUsed", false
                 ));
                 sendSseEvent(emitter, "token", Map.of("text", REFUSAL_MESSAGE));
-                sendSseEvent(emitter, "done", Map.of(
-                        "queryId", queryId,
-                        "threadId", threadId,
-                        "threadTitle", threadTitle,
-                        "retrievalMs", retrievalMs,
-                        "generationMs", 0.0,
-                        "totalLatencyMs", retrievalMs,
-                        "refused", true,
-                        "topSimilarityScore", 0.0,
-                        "studyMode", effectiveMode,
-                        "resolvedMode", "OFFLINE",
-                        "autoFallbackUsed", false
+                sendSseEvent(emitter, "done", buildDonePayload(
+                        queryId, threadId, threadTitle, retrievalMs, 0.0, retrievalMs,
+                        true, 0.0, effectiveMode, "OFFLINE", false
                 ));
                 emitter.complete();
             } catch (Exception e) {
@@ -402,18 +424,9 @@ public class GroundedGenerationService {
                                 "autoFallbackUsed", false
                         ));
                         sendSseEvent(emitter, "token", Map.of("text", offlineAnswer));
-                        sendSseEvent(emitter, "done", Map.of(
-                                "queryId", queryId,
-                                "threadId", threadId,
-                                "threadTitle", threadTitle,
-                                "retrievalMs", retrievalMs,
-                                "generationMs", genMs,
-                                "totalLatencyMs", totalMs,
-                                "refused", false,
-                                "topSimilarityScore", prepared.topScore(),
-                                "studyMode", prepared.effectiveMode(),
-                                "resolvedMode", "OFFLINE",
-                                "autoFallbackUsed", false
+                        sendSseEvent(emitter, "done", buildDonePayload(
+                                queryId, threadId, threadTitle, retrievalMs, genMs, totalMs,
+                                false, prepared.topScore(), prepared.effectiveMode(), "OFFLINE", false
                         ));
                         emitter.complete();
                     } catch (Exception e) {
@@ -545,7 +558,76 @@ public class GroundedGenerationService {
         }
 
         // Free Online Mode: stream via local Ollama (qwen2.5:3b) with live web + general knowledge
+        if (!ollamaStatusService.isOllamaReachable()) {
+            String noKeyOfflineMsg = "Local Ollama is currently offline and no Online API key is configured. Please add your API key in **Online Setup** to use Online AI.";
+            streamImmediateText(emitter, queryId, userId, threadId, threadTitle, docFilter, query,
+                    noKeyOfflineMsg, retrievalMs, onlinePrepared.effectiveMode(), false, "ONLINE", autoFallbackUsed);
+            return;
+        }
         streamWithOllama(emitter, queryId, userId, threadId, threadTitle, docFilter, query, onlinePrepared, retrievalMs, false);
+    }
+
+    private void streamImmediateText(SseEmitter emitter,
+                                     String queryId,
+                                     Long userId,
+                                     String threadId,
+                                     String threadTitle,
+                                     String docFilter,
+                                     String query,
+                                     String messageText,
+                                     double retrievalMs,
+                                     String effectiveMode,
+                                     boolean refused,
+                                     String resolvedMode,
+                                     boolean autoFallbackUsed) {
+        logQuery(queryId, userId, threadId, docFilter, query, messageText, Collections.emptyList(), retrievalMs, 0.0, refused, 0.0, effectiveMode);
+        try {
+            sendSseEvent(emitter, "meta", Map.of(
+                    "queryId", queryId,
+                    "threadId", threadId,
+                    "threadTitle", threadTitle,
+                    "citations", Collections.emptyList(),
+                    "retrievalMs", retrievalMs,
+                    "topSimilarityScore", 0.0,
+                    "studyMode", effectiveMode,
+                    "resolvedMode", resolvedMode,
+                    "autoFallbackUsed", autoFallbackUsed
+            ));
+            sendSseEvent(emitter, "token", Map.of("text", messageText));
+            sendSseEvent(emitter, "done", buildDonePayload(
+                    queryId, threadId, threadTitle, retrievalMs, 0.0, retrievalMs,
+                    refused, 0.0, effectiveMode, resolvedMode, autoFallbackUsed
+            ));
+            emitter.complete();
+        } catch (Exception e) {
+            emitter.completeWithError(e);
+        }
+    }
+
+    private Map<String, Object> buildDonePayload(String queryId,
+                                                 String threadId,
+                                                 String threadTitle,
+                                                 double retrievalMs,
+                                                 double generationMs,
+                                                 double totalLatencyMs,
+                                                 boolean refused,
+                                                 double topSimilarityScore,
+                                                 String studyMode,
+                                                 String resolvedMode,
+                                                 boolean autoFallbackUsed) {
+        Map<String, Object> done = new HashMap<>();
+        done.put("queryId", queryId);
+        done.put("threadId", threadId);
+        done.put("threadTitle", threadTitle);
+        done.put("retrievalMs", retrievalMs);
+        done.put("generationMs", generationMs);
+        done.put("totalLatencyMs", totalLatencyMs);
+        done.put("refused", refused);
+        done.put("topSimilarityScore", topSimilarityScore);
+        done.put("studyMode", studyMode);
+        done.put("resolvedMode", resolvedMode);
+        done.put("autoFallbackUsed", autoFallbackUsed);
+        return done;
     }
 
     private void streamWithOllama(SseEmitter emitter, String queryId, Long userId, String threadId, String threadTitle,

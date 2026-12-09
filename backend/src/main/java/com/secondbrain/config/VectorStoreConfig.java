@@ -1,5 +1,6 @@
 package com.secondbrain.config;
 
+import com.secondbrain.repository.VectorChunkRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.embedding.EmbeddingModel;
@@ -21,10 +22,11 @@ public class VectorStoreConfig {
 
     @Bean
     @Primary
-    public PersistentVectorStore persistentVectorStore(EmbeddingModel embeddingModel) {
-        logger.info("Configuring PersistentVectorStore with file: {}", vectorStoreFilePath);
+    public PersistentVectorStore persistentVectorStore(EmbeddingModel embeddingModel,
+                                                       VectorChunkRepository vectorChunkRepository) {
+        logger.info("Configuring DB-backed PersistentVectorStore (fallback file: {})", vectorStoreFilePath);
         File file = new File(vectorStoreFilePath);
-        return new PersistentVectorStore(embeddingModel, file);
+        return new PersistentVectorStore(embeddingModel, file, vectorChunkRepository);
     }
 
     @Bean

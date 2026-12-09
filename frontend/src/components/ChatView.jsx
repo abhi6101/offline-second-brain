@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import api from '../services/api';
+import api, { API_BASE_URL } from '../services/api';
 import HistoryDrawer from './HistoryDrawer';
 import QuizModal from './QuizModal';
 import {
@@ -39,8 +39,15 @@ import {
   MicOff,
   Volume2,
   VolumeX,
-  BrainCircuit
+  BrainCircuit,
+  MoreHorizontal
 } from 'lucide-react';
+
+const stripInlineCitations = (text) =>
+  (text || '')
+    .replace(/\s*\[(?:File|Source|Earlier Chat):[^\]]*\]/gi, '')
+    .replace(/[ \t]+\n/g, '\n')
+    .trim();
 
 const STUDY_MODES = [
   { id: 'STANDARD', label: 'Standard Q&A', desc: 'Balanced academic explanation' },
@@ -111,12 +118,25 @@ export default function ChatView({ onInspectCitation }) {
   const [quizOpen, setQuizOpen] = useState(false);
   const [listening, setListening] = useState(false);
   const [speakingMsgId, setSpeakingMsgId] = useState(null);
+  const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
 
   const messagesEndRef = useRef(null);
   const searchTimerRef = useRef(null);
   const abortControllerRef = useRef(null);
   const pdfInputRef = useRef(null);
   const recognitionRef = useRef(null);
+  const toolsMenuRef = useRef(null);
+
+  useEffect(() => {
+    if (!toolsMenuOpen) return;
+    const handleOutside = (e) => {
+      if (toolsMenuRef.current && !toolsMenuRef.current.contains(e.target)) {
+        setToolsMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [toolsMenuOpen]);
 
   useEffect(() => {
     fetchDocuments();
@@ -274,7 +294,7 @@ export default function ChatView({ onInspectCitation }) {
 
     try {
       const token = localStorage.getItem('token');
-      const response = await fetch('/api/query/stream', {
+      const response = await fetch(`${API_BASE_URL}/api/query/stream`, {
         method: 'POST',
         signal: controller.signal,
         headers: {
@@ -883,40 +903,64 @@ export default function ChatView({ onInspectCitation }) {
               </button>
             )}
 
-            {aiMode !== 'ONLINE' && (
+            {/* Compact Tools Menu (Quiz Me, RAG Tuning, Export .md) */}
+            <div className="relative" ref={toolsMenuRef}>
               <button
-                onClick={() => setShowTuning(!showTuning)}
-                className={`flex items-center gap-1.5 px-2.5 py-1 text-[11px] rounded-lg border transition ${
-                  showTuning
-                    ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-                    : 'bg-slate-950/60 hover:bg-slate-800 text-slate-400 border-slate-800'
+                type="button"
+                onClick={() => setToolsMenuOpen((o) => !o)}
+                className={`p-1.5 rounded-lg border transition ${
+                  toolsMenuOpen
+                    ? 'bg-slate-800 text-white border-slate-700'
+                    : 'bg-slate-950/60 hover:bg-slate-800 text-slate-400 hover:text-slate-200 border-slate-800'
                 }`}
-                title="Retrieval Tuning Controls"
+                title="Study tools & export"
               >
-                <SlidersHorizontal className="w-3 h-3 text-amber-400" />
-                <span className="hidden sm:inline">RAG Tuning</span>
+                <MoreHorizontal className="w-4 h-4" />
               </button>
-            )}
 
-            <button
-              type="button"
-              onClick={() => setQuizOpen(true)}
-              className="flex items-center gap-1.5 px-2.5 py-1 text-[11px] rounded-lg border bg-purple-600/15 hover:bg-purple-600/25 text-purple-300 hover:text-purple-100 border-purple-500/30 transition"
-              title="Generate MCQ Quiz & Flashcards from your PDFs or topic"
-            >
-              <BrainCircuit className="w-3 h-3 text-purple-400" />
-              <span className="hidden sm:inline">Quiz Me</span>
-            </button>
+              {toolsMenuOpen && (
+                <div className="absolute right-0 mt-1.5 w-48 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xl py-1 z-50">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setToolsMenuOpen(false);
+                      setQuizOpen(true);
+                    }}
+                    className="w-full px-3 py-2 text-left text-xs flex items-center gap-2 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+                  >
+                    <BrainCircuit className="w-3.5 h-3.5 text-purple-400" />
+                    <span>Quiz Me &amp; Flashcards</span>
+                  </button>
 
-            <button
-              onClick={handleExportMarkdown}
-              disabled={messages.length <= 1}
-              className="flex items-center gap-1.5 px-2.5 py-1 text-[11px] rounded-lg border bg-slate-950/60 hover:bg-slate-800 text-slate-300 hover:text-white border-slate-800 disabled:opacity-40 transition"
-              title="Export Current Study Session to Markdown"
-            >
-              <Download className="w-3 h-3 text-emerald-400" />
-              <span className="hidden sm:inline">Export .md</span>
-            </button>
+                  {aiMode !== 'ONLINE' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setToolsMenuOpen(false);
+                        setShowTuning((t) => !t);
+                      }}
+                      className="w-full px-3 py-2 text-left text-xs flex items-center gap-2 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+                    >
+                      <SlidersHorizontal className="w-3.5 h-3.5 text-amber-400" />
+                      <span>{showTuning ? 'Hide RAG Tuning' : 'RAG Tuning'}</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={messages.length <= 1}
+                    onClick={() => {
+                      setToolsMenuOpen(false);
+                      handleExportMarkdown();
+                    }}
+                    className="w-full px-3 py-2 text-left text-xs flex items-center gap-2 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 transition"
+                  >
+                    <Download className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>Export .md</span>
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </div>
 
@@ -1179,7 +1223,7 @@ export default function ChatView({ onInspectCitation }) {
           {messages.map((msg, msgIdx) => (
             <div
               key={msg.id}
-              className={`flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'}`}
+              className={`group flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'}`}
             >
               <div
                 className={`max-w-[88%] rounded-2xl p-4 text-xs leading-relaxed space-y-3 ${
@@ -1190,36 +1234,6 @@ export default function ChatView({ onInspectCitation }) {
                     : 'bg-slate-900 border border-slate-800 text-slate-200 rounded-tl-none shadow-md'
                 }`}
               >
-                {/* Header tag for assistant response */}
-                {msg.role === 'assistant' && msg.studyMode && msg.id !== 'welcome' && (
-                  <div className="flex items-center justify-between pb-1.5 border-b border-slate-800/80 text-[10px] text-slate-400">
-                    <div className="flex items-center gap-2">
-                      <span className="flex items-center gap-1 font-semibold text-blue-400">
-                        <GraduationCap className="w-3 h-3" />
-                        {STUDY_MODES.find((m) => m.id === msg.studyMode)?.label || msg.studyMode}
-                      </span>
-                      {msg.autoFallbackUsed ? (
-                        <span className="inline-flex items-center gap-1 px-1.5 py-0.2 bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 rounded text-[9px]">
-                          <Sparkles className="w-2.5 h-2.5" /> Auto → Online
-                        </span>
-                      ) : msg.resolvedMode === 'ONLINE' || msg.mode === 'ONLINE' ? (
-                        <span className="inline-flex items-center gap-1 px-1.5 py-0.2 bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 rounded text-[9px]">
-                          <Globe className="w-2.5 h-2.5" /> Online
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 px-1.5 py-0.2 bg-emerald-500/10 text-emerald-300 border border-emerald-500/20 rounded text-[9px]">
-                          <WifiOff className="w-2.5 h-2.5" /> {msg.mode === 'AUTO' ? 'Auto → Offline' : 'Offline'}
-                        </span>
-                      )}
-                    </div>
-                    {msg.topSimilarityScore > 0 && (
-                      <span className="font-mono text-slate-500">
-                        Top match: {Math.round(msg.topSimilarityScore * 100)}%
-                      </span>
-                    )}
-                  </div>
-                )}
-
                 {/* Two-part Auto Fallback Banner (Offline Check -> Online Answer) */}
                 {msg.role === 'assistant' && msg.autoFallbackUsed && (
                   <div className="space-y-2">
@@ -1255,131 +1269,72 @@ export default function ChatView({ onInspectCitation }) {
                   <p className="whitespace-pre-wrap">{msg.text}</p>
                 ) : (
                   <div className="prose prose-invert prose-xs max-w-none space-y-2">
-                    <ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.text}</ReactMarkdown>
+                    <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                      {stripInlineCitations(msg.text)}
+                    </ReactMarkdown>
                     {msg.isStreaming && (
                       <span className="inline-block w-2 h-3.5 bg-blue-400 animate-pulse rounded-sm align-middle ml-1" />
                     )}
                   </div>
                 )}
 
-                {/* Citations Pills */}
-                {msg.citations && msg.citations.length > 0 && (
-                  <div className="pt-2 border-t border-dashed border-slate-800 space-y-1.5">
-                    <span className="text-[10px] font-semibold tracking-wider uppercase text-slate-400">
-                      Source Citations:
-                    </span>
-                    <div className="flex flex-wrap gap-1.5">
-                      {msg.citations.map((c, i) => {
-                        const isChatSource = c.sourceType === 'CHAT';
-                        return (
-                          <button
-                            key={i}
-                            onClick={() => {
-                              if (isChatSource && c.threadId) {
-                                handleSelectThread(c.threadId);
-                              } else {
-                                onInspectCitation(c);
-                              }
-                            }}
-                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 border text-[11px] rounded-lg transition ${
-                              isChatSource
-                                ? 'bg-purple-500/10 hover:bg-purple-500/20 border-purple-500/30 text-purple-300'
-                                : 'bg-blue-500/10 hover:bg-blue-500/20 border-blue-500/30 text-blue-400'
-                            }`}
-                            title={isChatSource ? 'Open earlier chat thread' : 'Inspect PDF source page'}
-                          >
-                            {isChatSource ? (
-                              <MessageSquare className="w-3 h-3" />
-                            ) : (
-                              <FileText className="w-3 h-3" />
-                            )}
-                            <span>
-                              {isChatSource
-                                ? `Past Chat: ${c.fileName}`
-                                : `${c.fileName} (Page ${c.pageNumber})`}
-                            </span>
-                            <span
-                              className={`font-mono text-[10px] ${
-                                isChatSource ? 'text-purple-200' : 'text-blue-300'
-                              }`}
-                            >
-                              {Math.round(c.score * 100)}% match
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
-                {/* Latency & Feedback Bar */}
-                {msg.latency && (
-                  <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between text-[10px] text-slate-500">
-                    <div className="flex items-center gap-1.5">
-                      <Zap className="w-3 h-3 text-amber-400" />
-                      <span>
-                        Ret: <strong>{msg.latency.retrievalMs}ms</strong> | Gen:{' '}
-                        <strong>{msg.latency.generationMs}ms</strong> | Total:{' '}
-                        <strong>{msg.latency.totalLatencyMs}ms</strong>
-                      </span>
-                    </div>
-
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => handleSpeak(msg)}
-                        className={`p-1 rounded hover:bg-slate-800 transition ${
-                          speakingMsgId === msg.id
-                            ? 'text-purple-400 bg-purple-500/10'
-                            : 'text-slate-400 hover:text-slate-200'
-                        }`}
-                        title={speakingMsgId === msg.id ? 'Stop reading aloud' : 'Read answer aloud'}
-                      >
-                        {speakingMsgId === msg.id ? (
-                          <VolumeX className="w-3.5 h-3.5" />
-                        ) : (
-                          <Volume2 className="w-3.5 h-3.5" />
-                        )}
-                      </button>
-                      <button
-                        onClick={() => handleCopyAnswer(msg)}
-                        className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-slate-200 transition"
-                        title="Copy answer with citations"
-                      >
-                        {copiedId === msg.id ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-400" />
-                        ) : (
-                          <Copy className="w-3.5 h-3.5" />
-                        )}
-                      </button>
-                      <button
-                        onClick={() => handleRegenerate(msgIdx)}
-                        disabled={loading}
-                        className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-blue-400 disabled:opacity-40 transition"
-                        title="Regenerate in current Study Mode"
-                      >
-                        <RefreshCw className="w-3.5 h-3.5" />
-                      </button>
-                      <div className="w-[1px] h-3 bg-slate-800 mx-0.5" />
-                      <button
-                        onClick={() => handleFeedback(msg.id, 1)}
-                        className={`p-1 rounded hover:bg-slate-800 transition ${
-                          msg.feedback === 1 ? 'text-emerald-400 font-bold' : 'text-slate-400'
-                        }`}
-                        title="Helpful answer"
-                      >
-                        <ThumbsUp className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        onClick={() => handleFeedback(msg.id, -1)}
-                        className={`p-1 rounded hover:bg-slate-800 transition ${
-                          msg.feedback === -1 ? 'text-red-400 font-bold' : 'text-slate-400'
-                        }`}
-                        title="Not helpful"
-                      >
-                        <ThumbsDown className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
+                {/* Compact Hover Action Icons */}
+                {msg.role === 'assistant' && msg.id !== 'welcome' && !msg.isStreaming && (
+                  <div className="pt-1 flex items-center justify-end gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity text-slate-400">
+                    <button
+                      type="button"
+                      onClick={() => handleSpeak(msg)}
+                      className={`p-1 rounded hover:bg-slate-800 transition ${
+                        speakingMsgId === msg.id
+                          ? 'text-purple-400 bg-purple-500/10'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                      title={speakingMsgId === msg.id ? 'Stop reading aloud' : 'Read answer aloud'}
+                    >
+                      {speakingMsgId === msg.id ? (
+                        <VolumeX className="w-3.5 h-3.5" />
+                      ) : (
+                        <Volume2 className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                    <button
+                      onClick={() => handleCopyAnswer(msg)}
+                      className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-slate-200 transition"
+                      title="Copy answer"
+                    >
+                      {copiedId === msg.id ? (
+                        <Check className="w-3.5 h-3.5 text-emerald-400" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                    <button
+                      onClick={() => handleRegenerate(msgIdx)}
+                      disabled={loading}
+                      className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-blue-400 disabled:opacity-40 transition"
+                      title="Regenerate"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                    </button>
+                    <div className="w-[1px] h-3 bg-slate-800 mx-0.5" />
+                    <button
+                      onClick={() => handleFeedback(msg.id, 1)}
+                      className={`p-1 rounded hover:bg-slate-800 transition ${
+                        msg.feedback === 1 ? 'text-emerald-400 font-bold' : 'text-slate-400'
+                      }`}
+                      title="Helpful answer"
+                    >
+                      <ThumbsUp className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      onClick={() => handleFeedback(msg.id, -1)}
+                      className={`p-1 rounded hover:bg-slate-800 transition ${
+                        msg.feedback === -1 ? 'text-red-400 font-bold' : 'text-slate-400'
+                      }`}
+                      title="Not helpful"
+                    >
+                      <ThumbsDown className="w-3.5 h-3.5" />
+                    </button>
                   </div>
                 )}
               </div>
@@ -1394,30 +1349,32 @@ export default function ChatView({ onInspectCitation }) {
           <div ref={messagesEndRef} />
         </div>
 
-        {/* Study Mode Preset Pills */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 shrink-0">
-          <span className="text-[10px] text-slate-500 font-medium uppercase tracking-wider pl-1 shrink-0">
-            Study Mode:
-          </span>
-          {STUDY_MODES.map((mode) => (
-            <button
-              key={mode.id}
-              type="button"
-              onClick={() => setStudyMode(mode.id)}
-              className={`px-2.5 py-1 rounded-lg text-[11px] font-medium shrink-0 transition ${
-                studyMode === mode.id
-                  ? 'bg-blue-600 text-white shadow-sm shadow-blue-600/30 font-semibold'
-                  : 'bg-slate-900/80 text-slate-400 hover:text-slate-200 border border-slate-800'
-              }`}
-              title={mode.desc}
-            >
-              {mode.label}
-            </button>
-          ))}
-        </div>
+        {/* Study Mode Preset Pills (Only on fresh/new chat before conversation starts) */}
+        {!messages.some((m) => m.role === 'user') && !streamingActive && !loading && (
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 shrink-0">
+            <span className="text-[10px] text-slate-500 font-medium uppercase tracking-wider pl-1 shrink-0">
+              Study Mode:
+            </span>
+            {STUDY_MODES.map((mode) => (
+              <button
+                key={mode.id}
+                type="button"
+                onClick={() => setStudyMode(mode.id)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-medium shrink-0 transition ${
+                  studyMode === mode.id
+                    ? 'bg-blue-600 text-white shadow-sm shadow-blue-600/30 font-semibold'
+                    : 'bg-slate-900/80 text-slate-400 hover:text-slate-200 border border-slate-800'
+                }`}
+                title={mode.desc}
+              >
+                {mode.label}
+              </button>
+            ))}
+          </div>
+        )}
 
-        {/* Attached PDF / Upload Status Banner (Offline Mode) */}
-        {aiMode === 'OFFLINE' && (scope || uploadingPdf || uploadNotice) && (
+        {/* Attached PDF / Upload Status Banner */}
+        {aiMode !== 'ONLINE' && (scope || uploadingPdf || uploadNotice) && (
           <div className="flex flex-wrap items-center gap-2 px-1 shrink-0">
             {uploadingPdf && (
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-blue-500/15 border border-blue-500/30 text-blue-300 rounded-lg text-[11px]">

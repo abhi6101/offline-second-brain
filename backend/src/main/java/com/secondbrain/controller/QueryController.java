@@ -2,6 +2,7 @@ package com.secondbrain.controller;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.secondbrain.config.OllamaStatusService;
 import com.secondbrain.config.PersistentVectorStore;
 import com.secondbrain.dto.CitationDto;
 import com.secondbrain.dto.FeedbackRequest;
@@ -36,18 +37,21 @@ public class QueryController {
     private final QueryLogRepository queryLogRepository;
     private final ChatThreadRepository chatThreadRepository;
     private final PersistentVectorStore persistentVectorStore;
+    private final OllamaStatusService ollamaStatusService;
     private final ObjectMapper objectMapper;
 
     public QueryController(RetrievalService retrievalService,
             GroundedGenerationService groundedGenerationService,
             QueryLogRepository queryLogRepository,
             ChatThreadRepository chatThreadRepository,
-            PersistentVectorStore persistentVectorStore) {
+            PersistentVectorStore persistentVectorStore,
+            OllamaStatusService ollamaStatusService) {
         this.retrievalService = retrievalService;
         this.groundedGenerationService = groundedGenerationService;
         this.queryLogRepository = queryLogRepository;
         this.chatThreadRepository = chatThreadRepository;
         this.persistentVectorStore = persistentVectorStore;
+        this.ollamaStatusService = ollamaStatusService;
         this.objectMapper = new ObjectMapper();
     }
 
@@ -152,7 +156,7 @@ public class QueryController {
 
         List<Document> chunks = Collections.emptyList();
         double retrievalMs = 0.0;
-        if (!isOnline) {
+        if (!isOnline && ollamaStatusService.isOllamaReachable()) {
             String searchQuery = buildContextualSearchQuery(request.getQuery(), recentTurns);
             long t0 = System.currentTimeMillis();
             chunks = retrievalService.retrieveRelevantChunks(
@@ -192,7 +196,7 @@ public class QueryController {
         // Online mode is completely independent from Offline PDFs & local Ollama embeddings
         List<Document> chunks = Collections.emptyList();
         double retrievalMs = 0.0;
-        if (!isOnline) {
+        if (!isOnline && ollamaStatusService.isOllamaReachable()) {
             String searchQuery = buildContextualSearchQuery(request.getQuery(), recentTurns);
             long t0 = System.currentTimeMillis();
             chunks = retrievalService.retrieveRelevantChunks(

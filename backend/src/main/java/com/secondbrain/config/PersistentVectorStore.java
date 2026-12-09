@@ -1,5 +1,9 @@
 package com.secondbrain.config;
 
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.secondbrain.model.VectorChunkEntity;
+import com.secondbrain.repository.VectorChunkRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.document.Document;
@@ -16,24 +20,112 @@ public class PersistentVectorStore extends SimpleVectorStore {
     private static final Logger logger = LoggerFactory.getLogger(PersistentVectorStore.class);
 
     private final File vectorStoreFile;
+    private final VectorChunkRepository vectorChunkRepository;
+    private final ObjectMapper objectMapper;
 
-    public PersistentVectorStore(EmbeddingModel embeddingModel, File vectorStoreFile) {
+    public PersistentVectorStore(EmbeddingModel embeddingModel,
+                                 File vectorStoreFile,
+                                 VectorChunkRepository vectorChunkRepository) {
         super(SimpleVectorStore.builder(embeddingModel));
         this.vectorStoreFile = vectorStoreFile;
-        loadFromDisk();
+        this.vectorChunkRepository = vectorChunkRepository;
+        this.objectMapper = new ObjectMapper();
+        loadFromDbOrDisk();
     }
 
-    public synchronized void loadFromDisk() {
+    public synchronized void loadFromDbOrDisk() {
+        try {
+            if (vectorChunkRepository != null) {
+                List<VectorChunkEntity> dbRows = vectorChunkRepository.findAll();
+                if (!dbRows.isEmpty()) {
+                    for (VectorChunkEntity row : dbRows) {
+                        try {
+                            float[] emb = objectMapper.readValue(row.getEmbeddingJson(), float[].class);
+                            Map<String, Object> meta = row.getMetadataJson() != null && !row.getMetadataJson().isBlank()
+                                    ? objectMapper.readValue(row.getMetadataJson(), new TypeReference<>() {})
+                                    : new HashMap<>();
+                            SimpleVectorStoreContent content = new SimpleVectorStoreContent(
+                                    row.getId(),
+                                    row.getContent(),
+                                    meta,
+                                    emb
+                            );
+                            this.store.put(row.getId(), content);
+                        } catch (Exception ex) {
+                            logger.warn("Skipping corrupted DB vector chunk {}: {}", row.getId(), ex.getMessage());
+                        }
+                    }
+                    logger.info("Loaded {} vector chunks from MySQL database (vector_chunks)", this.store.size());
+                    return;
+                }
+            }
+        } catch (Exception e) {
+            logger.warn("Could not load vector chunks from database ({}), falling back to disk", e.getMessage());
+        }
+
+        // Fallback / one-time migration from disk JSON if DB table is empty
         if (vectorStoreFile != null && vectorStoreFile.exists() && vectorStoreFile.length() > 0) {
             try {
                 this.load(vectorStoreFile);
-                logger.info("Successfully loaded {} vectors from disk ({})", this.store.size(), vectorStoreFile.getAbsolutePath());
+                logger.info("Loaded {} vectors from disk ({}); syncing to MySQL...", this.store.size(), vectorStoreFile.getAbsolutePath());
+                syncAllToDb();
             } catch (Exception e) {
                 logger.error("Failed to load vectors from {}: {}", vectorStoreFile.getAbsolutePath(), e.getMessage());
             }
         } else {
-            logger.info("Vector store file {} does not exist yet. Initialized empty in-memory store.",
-                    vectorStoreFile != null ? vectorStoreFile.getAbsolutePath() : "null");
+            logger.info("No vector chunks in DB or disk yet. Initialized empty vector store.");
+        }
+    }
+
+    private void syncAllToDb() {
+        if (vectorChunkRepository == null || this.store.isEmpty()) return;
+        List<VectorChunkEntity> entities = new ArrayList<>();
+        for (SimpleVectorStoreContent content : this.store.values()) {
+            VectorChunkEntity entity = toEntity(content);
+            if (entity != null) entities.add(entity);
+        }
+        if (!entities.isEmpty()) {
+            vectorChunkRepository.saveAll(entities);
+        }
+    }
+
+    private void saveNewDocsToDb(List<Document> documents) {
+        if (vectorChunkRepository == null || documents == null || documents.isEmpty()) return;
+        List<VectorChunkEntity> entities = new ArrayList<>();
+        for (Document doc : documents) {
+            SimpleVectorStoreContent content = this.store.get(doc.getId());
+            if (content != null) {
+                VectorChunkEntity entity = toEntity(content);
+                if (entity != null) entities.add(entity);
+            }
+        }
+        if (!entities.isEmpty()) {
+            vectorChunkRepository.saveAll(entities);
+        }
+    }
+
+    private VectorChunkEntity toEntity(SimpleVectorStoreContent content) {
+        try {
+            Map<String, Object> meta = content.getMetadata() != null ? content.getMetadata() : Collections.emptyMap();
+            String uidStr = meta.containsKey("userId") ? String.valueOf(meta.get("userId")) : null;
+            if (uidStr == null || uidStr.isBlank()) return null;
+
+            VectorChunkEntity entity = new VectorChunkEntity();
+            entity.setId(content.getId());
+            entity.setUserId(Long.parseLong(uidStr));
+            entity.setDocId(meta.get("docId") != null ? String.valueOf(meta.get("docId")) : null);
+            entity.setSourceType(meta.get("sourceType") != null ? String.valueOf(meta.get("sourceType")) : "PDF");
+            entity.setThreadId(meta.get("threadId") != null ? String.valueOf(meta.get("threadId")) : null);
+            entity.setFileName(meta.get("fileName") != null ? String.valueOf(meta.get("fileName")) : null);
+            int pageNum = meta.get("pageNumber") instanceof Number n ? n.intValue() : 1;
+            entity.setPageNumber(pageNum);
+            entity.setContent(content.getText() != null ? content.getText() : "");
+            entity.setEmbeddingJson(objectMapper.writeValueAsString(content.getEmbedding()));
+            entity.setMetadataJson(objectMapper.writeValueAsString(meta));
+            return entity;
+        } catch (Exception e) {
+            logger.warn("Failed to serialize vector chunk {}: {}", content.getId(), e.getMessage());
+            return null;
         }
     }
 
@@ -45,21 +137,24 @@ public class PersistentVectorStore extends SimpleVectorStore {
                 parent.mkdirs();
             }
             this.save(vectorStoreFile);
-            logger.info("Saved {} vector chunks permanently to disk ({})", this.store.size(), vectorStoreFile.getAbsolutePath());
         } catch (Exception e) {
-            logger.error("Failed to save vector store to {}: {}", vectorStoreFile.getAbsolutePath(), e.getMessage());
+            logger.debug("Optional disk vector backup skipped ({}): {}", vectorStoreFile.getAbsolutePath(), e.getMessage());
         }
     }
 
     @Override
     public void add(List<Document> documents) {
         super.add(documents);
+        saveNewDocsToDb(documents);
         persistToDisk();
     }
 
     @Override
     public void delete(List<String> idList) {
         super.delete(idList);
+        if (vectorChunkRepository != null && idList != null && !idList.isEmpty()) {
+            vectorChunkRepository.deleteAllByIdInBatch(idList);
+        }
         persistToDisk();
     }
 
@@ -74,9 +169,12 @@ public class PersistentVectorStore extends SimpleVectorStore {
         }
         if (!idsToDelete.isEmpty()) {
             super.delete(idsToDelete);
-            persistToDisk();
-            logger.info("Deleted and purged {} vector chunks for docId: {}", idsToDelete.size(), docId);
         }
+        if (vectorChunkRepository != null) {
+            vectorChunkRepository.deleteByDocId(docId);
+        }
+        persistToDisk();
+        logger.info("Deleted and purged {} vector chunks for docId: {}", idsToDelete.size(), docId);
     }
 
     public synchronized void deleteByUserId(Long userId) {
@@ -91,9 +189,12 @@ public class PersistentVectorStore extends SimpleVectorStore {
         }
         if (!idsToDelete.isEmpty()) {
             super.delete(idsToDelete);
-            persistToDisk();
-            logger.info("Deleted and purged {} vector chunks for userId: {}", idsToDelete.size(), userId);
         }
+        if (vectorChunkRepository != null) {
+            vectorChunkRepository.deleteByUserId(userId);
+        }
+        persistToDisk();
+        logger.info("Deleted and purged {} vector chunks for userId: {}", idsToDelete.size(), userId);
     }
 
     public synchronized void deleteByThreadId(String threadId) {
@@ -107,9 +208,12 @@ public class PersistentVectorStore extends SimpleVectorStore {
         }
         if (!idsToDelete.isEmpty()) {
             super.delete(idsToDelete);
-            persistToDisk();
-            logger.info("Deleted and purged {} CHAT vector chunks for threadId: {}", idsToDelete.size(), threadId);
         }
+        if (vectorChunkRepository != null) {
+            vectorChunkRepository.deleteByThreadId(threadId);
+        }
+        persistToDisk();
+        logger.info("Deleted and purged {} CHAT vector chunks for threadId: {}", idsToDelete.size(), threadId);
     }
 
     public synchronized void deleteChatByUserId(Long userId) {
@@ -126,9 +230,12 @@ public class PersistentVectorStore extends SimpleVectorStore {
         }
         if (!idsToDelete.isEmpty()) {
             super.delete(idsToDelete);
-            persistToDisk();
-            logger.info("Deleted and purged {} CHAT vector chunks for userId: {}", idsToDelete.size(), userId);
         }
+        if (vectorChunkRepository != null) {
+            vectorChunkRepository.deleteByUserIdAndSourceType(userId, "CHAT");
+        }
+        persistToDisk();
+        logger.info("Deleted and purged {} CHAT vector chunks for userId: {}", idsToDelete.size(), userId);
     }
 
     public synchronized void indexChatTurn(Long userId,
@@ -149,7 +256,7 @@ public class PersistentVectorStore extends SimpleVectorStore {
 
         String docKey = "chat_" + (queryId != null && !queryId.isBlank() ? queryId : UUID.randomUUID().toString());
         if (this.store.containsKey(docKey)) {
-            return; // already indexed
+            return;
         }
 
         Map<String, Object> metadata = new HashMap<>();
@@ -163,9 +270,11 @@ public class PersistentVectorStore extends SimpleVectorStore {
 
         Document chatDoc = new Document(docKey, chunkText, metadata);
         try {
-            super.add(List.of(chatDoc));
+            List<Document> docs = List.of(chatDoc);
+            super.add(docs);
+            saveNewDocsToDb(docs);
             persistToDisk();
-            logger.info("Indexed OFFLINE CHAT turn {} (thread={}) into persistent vector store", docKey, threadId);
+            logger.info("Indexed OFFLINE CHAT turn {} (thread={}) into DB-backed vector store", docKey, threadId);
         } catch (Exception e) {
             logger.warn("Failed to index chat turn {} into vector store: {}", docKey, e.getMessage());
         }
