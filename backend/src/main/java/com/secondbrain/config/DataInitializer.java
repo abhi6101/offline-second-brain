@@ -19,10 +19,10 @@ public class DataInitializer implements CommandLineRunner {
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
 
-    @Value("${app.security.admin.username:admin@.com}")
+    @Value("${app.security.admin.username:admin}")
     private String adminUsername;
 
-    @Value("${app.security.admin.password:admin@com}")
+    @Value("${app.security.admin.password:1122}")
     private String adminPassword;
 
     @Value("${app.uploads-dir:./data/uploads}")
@@ -42,23 +42,20 @@ public class DataInitializer implements CommandLineRunner {
             logger.info("Uploads directory created: {} (success: {})", uploadsDir, created);
         }
 
-        // Seed or migrate default admin
+        // Seed or update default admin credentials
         String cleanUsername = adminUsername.toLowerCase().trim();
-        if (!userRepository.existsByUsername(cleanUsername)) {
-            User legacyAdmin = userRepository.findByUsername("admin").orElse(null);
-            if (legacyAdmin != null) {
-                legacyAdmin.setUsername(cleanUsername);
-                legacyAdmin.setPasswordHash(passwordEncoder.encode(adminPassword));
-                legacyAdmin.setRole(Role.ROLE_ADMIN);
-                userRepository.save(legacyAdmin);
-                logger.info("Migrated default administrator to '{}' with updated credentials.", cleanUsername);
-            } else {
-                User admin = new User(cleanUsername, passwordEncoder.encode(adminPassword), Role.ROLE_ADMIN);
-                userRepository.save(admin);
-                logger.info("Default administrator seeded: '{}' with role ROLE_ADMIN", cleanUsername);
-            }
+        User existing = userRepository.findByUsername(cleanUsername)
+                .orElseGet(() -> userRepository.findByUsername("admin@.com").orElse(null));
+        if (existing != null) {
+            existing.setUsername(cleanUsername);
+            existing.setPasswordHash(passwordEncoder.encode(adminPassword));
+            existing.setRole(Role.ROLE_ADMIN);
+            userRepository.save(existing);
+            logger.info("Updated administrator '{}' credentials.", cleanUsername);
         } else {
-            logger.info("Administrator '{}' already exists in database.", cleanUsername);
+            User admin = new User(cleanUsername, passwordEncoder.encode(adminPassword), Role.ROLE_ADMIN);
+            userRepository.save(admin);
+            logger.info("Default administrator seeded: '{}' with role ROLE_ADMIN", cleanUsername);
         }
     }
 }
