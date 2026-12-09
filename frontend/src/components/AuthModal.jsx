@@ -119,10 +119,6 @@ export default function AuthModal() {
             )}
           </button>
         </form>
-
-        <div className="text-center text-[11px] text-slate-500">
-          💡 Default seeded admin credentials: <span className="font-mono text-slate-400">admin / admin123</span>
-        </div>
       </div>
     </div>
   );

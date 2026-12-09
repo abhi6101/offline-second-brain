@@ -50,8 +50,8 @@ app:
     expiration-ms: 604800000 # 7 days
   security:
     admin:
-      username: ${ADMIN_USERNAME:admin}
-      password: ${ADMIN_PASSWORD:admin123}
+      username: ${ADMIN_USERNAME:admin@.com}
+      password: ${ADMIN_PASSWORD:admin@com}
   rag:
     similarity-threshold: 0.40
     top-k: 5

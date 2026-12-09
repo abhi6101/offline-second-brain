@@ -19,10 +19,10 @@ public class DataInitializer implements CommandLineRunner {
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
 
-    @Value("${app.security.admin.username:admin}")
+    @Value("${app.security.admin.username:admin@.com}")
     private String adminUsername;
 
-    @Value("${app.security.admin.password:admin123}")
+    @Value("${app.security.admin.password:admin@com}")
     private String adminPassword;
 
     @Value("${app.uploads-dir:./data/uploads}")
@@ -42,12 +42,21 @@ public class DataInitializer implements CommandLineRunner {
             logger.info("Uploads directory created: {} (success: {})", uploadsDir, created);
         }
 
-        // Seed default admin if not existing
+        // Seed or migrate default admin
         String cleanUsername = adminUsername.toLowerCase().trim();
         if (!userRepository.existsByUsername(cleanUsername)) {
-            User admin = new User(cleanUsername, passwordEncoder.encode(adminPassword), Role.ROLE_ADMIN);
-            userRepository.save(admin);
-            logger.info("Default administrator seeded: '{}' with role ROLE_ADMIN", cleanUsername);
+            User legacyAdmin = userRepository.findByUsername("admin").orElse(null);
+            if (legacyAdmin != null) {
+                legacyAdmin.setUsername(cleanUsername);
+                legacyAdmin.setPasswordHash(passwordEncoder.encode(adminPassword));
+                legacyAdmin.setRole(Role.ROLE_ADMIN);
+                userRepository.save(legacyAdmin);
+                logger.info("Migrated default administrator to '{}' with updated credentials.", cleanUsername);
+            } else {
+                User admin = new User(cleanUsername, passwordEncoder.encode(adminPassword), Role.ROLE_ADMIN);
+                userRepository.save(admin);
+                logger.info("Default administrator seeded: '{}' with role ROLE_ADMIN", cleanUsername);
+            }
         } else {
             logger.info("Administrator '{}' already exists in database.", cleanUsername);
         }
