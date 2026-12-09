@@ -70,11 +70,15 @@ html.light .lg\:bg-slate-900\/80 {
 
 /* Subtle Panels / Inputs -> slate-100 (#F1F5F9) */
 html.light .bg-slate-800,
+html.light .bg-slate-800\/90,
 html.light .bg-slate-800\/80,
 html.light .bg-slate-800\/60,
+html.light .bg-slate-800\/50,
 html.light .bg-slate-800\/40,
 html.light .hover\:bg-slate-800:hover,
 html.light .hover\:bg-slate-800\/80:hover,
+html.light .hover\:bg-slate-800\/50:hover,
+html.light .hover\:bg-slate-800\/40:hover,
 html.light .hover\:bg-slate-700:hover {
   background-color: #f1f5f9 !important;
 }

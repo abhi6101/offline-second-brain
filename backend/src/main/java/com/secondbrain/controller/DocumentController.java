@@ -77,6 +77,27 @@ public class DocumentController {
         }
     }
 
+    @PostMapping("/extract-preview")
+    public ResponseEntity<?> extractForLocalStorage(@RequestParam("file") MultipartFile file,
+                                                    @RequestParam(value = "ocrMode", defaultValue = "AUTO") String ocrMode,
+                                                    @RequestParam(value = "onlineBaseUrl", required = false) String onlineBaseUrl,
+                                                    @RequestParam(value = "onlineModel", required = false) String onlineModel,
+                                                    @RequestParam(value = "onlineApiKey", required = false) String onlineApiKey) {
+        if (file.isEmpty()) {
+            return ResponseEntity.badRequest().body(Map.of("message", "File cannot be empty."));
+        }
+        try {
+            Map<String, Object> extracted = pdfIngestionService.extractPagesStateless(
+                    file, ocrMode, onlineBaseUrl, onlineModel, onlineApiKey);
+            return ResponseEntity.ok(extracted);
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+        } catch (IOException e) {
+            logger.error("Local extract IO error: {}", e.getMessage());
+            return ResponseEntity.status(500).body(Map.of("message", "Failed to extract document: " + e.getMessage()));
+        }
+    }
+
     @GetMapping
     public ResponseEntity<?> listDocuments(@AuthenticationPrincipal UserPrincipal userPrincipal) {
         List<Document> docs = documentRepository.findByUserIdOrderByUploadedAtDesc(userPrincipal.getId());

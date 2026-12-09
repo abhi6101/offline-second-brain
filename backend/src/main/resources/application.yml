@@ -59,8 +59,10 @@ app:
     chunk-overlap: 250
     vector-store-file: ${VECTOR_STORE_FILE:./data/vector_store.json}
   quotas:
-    max-documents-per-user: 25
+    max-documents-per-user: ${MAX_SERVER_DOCS_PER_USER:2}
     max-chunks-per-user: 1000
+  cleanup:
+    retention-days: ${SERVER_DOC_RETENTION_DAYS:7}
   uploads-dir: ${UPLOADS_DIR:./data/uploads}
   ocr:
     vision-model: ${OCR_VISION_MODEL:qwen2.5vl:3b}

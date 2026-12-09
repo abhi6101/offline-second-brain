@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import api, { API_BASE_URL } from '../services/api';
+import { getAllLocalDocuments, searchLocalChunks } from '../services/localDocStore';
 import HistoryDrawer from './HistoryDrawer';
 import QuizModal from './QuizModal';
 import {
@@ -140,7 +141,13 @@ export default function ChatView({ onInspectCitation }) {
 
   useEffect(() => {
     fetchDocuments();
-    fetchThreads();
+    (async () => {
+      const list = await fetchThreads();
+      const savedThreadId = localStorage.getItem('sb_active_thread_id');
+      if (savedThreadId && Array.isArray(list) && list.some((t) => t.id === savedThreadId)) {
+        handleSelectThread({ id: savedThreadId });
+      }
+    })();
     return () => {
       if (recognitionRef.current) {
         try {
@@ -237,10 +244,25 @@ export default function ChatView({ onInspectCitation }) {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
 
+  useEffect(() => {
+    if (activeThreadId) {
+      localStorage.setItem('sb_active_thread_id', activeThreadId);
+    } else {
+      localStorage.removeItem('sb_active_thread_id');
+    }
+  }, [activeThreadId]);
+
   const fetchDocuments = async () => {
     try {
-      const res = await api.get('/documents');
-      setDocuments(res.data.documents || []);
+      const [serverRes, localDocs] = await Promise.all([
+        api.get('/documents').catch(() => ({ data: { documents: [] } })),
+        getAllLocalDocuments(),
+      ]);
+      const serverDocs = (serverRes.data?.documents || []).map((d) => ({
+        ...d,
+        storageSide: d.storageSide || 'SERVER',
+      }));
+      setDocuments([...serverDocs, ...localDocs]);
     } catch (err) {
       console.error('Failed to load documents:', err);
     }
@@ -250,9 +272,12 @@ export default function ChatView({ onInspectCitation }) {
     setHistoryLoading(true);
     try {
       const res = await api.get('/threads');
-      setThreads(res.data.threads || []);
+      const list = res.data.threads || [];
+      setThreads(list);
+      return list;
     } catch (err) {
       console.error('Failed to load chat threads:', err);
+      return [];
     } finally {
       setHistoryLoading(false);
     }
@@ -293,6 +318,11 @@ export default function ChatView({ onInspectCitation }) {
     let streamedMsgId = null;
 
     try {
+      let localContextChunks = [];
+      if (aiMode !== 'ONLINE' && (!scope || scope.startsWith('local-'))) {
+        localContextChunks = await searchLocalChunks(query, scope, Number(topK));
+      }
+
       const token = localStorage.getItem('token');
       const response = await fetch(`${API_BASE_URL}/api/query/stream`, {
         method: 'POST',
@@ -313,6 +343,7 @@ export default function ChatView({ onInspectCitation }) {
           onlineApiKey: onlineApiKey || null,
           onlineBaseUrl: onlineBaseUrl || null,
           onlineModel: onlineModel || null,
+          localContextChunks,
         }),
       });
 
@@ -815,10 +846,10 @@ export default function ChatView({ onInspectCitation }) {
                   onChange={(e) => setScope(e.target.value)}
                   className="bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1 text-xs text-slate-200 outline-none focus:border-blue-500 max-w-xs flex-1 truncate"
                 >
-                  <option value="">All Uploaded Notes &amp; Chats</option>
+                  <option value="">All Notes (Server + Local)</option>
                   {documents.map((d) => (
                     <option key={d.id} value={d.id}>
-                      Only: {d.fileName}
+                      [{d.storageSide === 'LOCAL' ? 'Local' : 'Server'}] {d.fileName}
                     </option>
                   ))}
                 </select>

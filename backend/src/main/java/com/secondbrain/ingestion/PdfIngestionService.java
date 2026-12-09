@@ -42,7 +42,7 @@ public class PdfIngestionService {
     @Value("${app.uploads-dir:./data/uploads}")
     private String uploadsDir;
 
-    @Value("${app.quotas.max-documents-per-user:25}")
+    @Value("${app.quotas.max-documents-per-user:2}")
     private int maxDocsPerUser;
 
     @Value("${app.quotas.max-chunks-per-user:1000}")
@@ -365,6 +365,110 @@ public class PdfIngestionService {
 
             aiDocuments.add(new org.springframework.ai.document.Document(chunkText, metadata));
         }
+    }
+
+    /**
+     * Stateless extraction for User Side (browser IndexedDB) documents.
+     * Nothing is persisted to MySQL, disk, or server vector store.
+     */
+    public Map<String, Object> extractPagesStateless(MultipartFile file,
+                                                     String ocrMode,
+                                                     String onlineBaseUrl,
+                                                     String onlineModel,
+                                                     String onlineApiKey) throws IOException {
+        String originalFilename = file.getOriginalFilename();
+        if (originalFilename == null) {
+            throw new IllegalArgumentException("Filename is required.");
+        }
+
+        String lowerName = originalFilename.toLowerCase(Locale.ROOT);
+        boolean isPdf = lowerName.endsWith(".pdf");
+        boolean isImage = IMAGE_EXTENSIONS.stream().anyMatch(lowerName::endsWith);
+        if (!isPdf && !isImage) {
+            throw new IllegalArgumentException("Only PDF documents or note images (PNG, JPG, WEBP) are supported.");
+        }
+
+        String normalizedMode = (ocrMode == null || ocrMode.isBlank()) ? "AUTO" : ocrMode.trim().toUpperCase(Locale.ROOT);
+        boolean hasOnlineKey = onlineApiKey != null && !onlineApiKey.isBlank();
+        boolean tryOnline = ("ONLINE".equals(normalizedMode) || "AUTO".equals(normalizedMode)) && hasOnlineKey;
+
+        byte[] fileBytes = file.getBytes();
+        List<Map<String, Object>> pages = new ArrayList<>();
+        Boolean visionAvailable = null;
+        boolean usedDigital = false;
+        boolean usedOnlineOcr = false;
+        boolean usedOfflineOcr = false;
+        boolean onlineFallbackUsed = false;
+        int totalChunks = 0;
+
+        if (isImage) {
+            OcrOutcome outcome = runImageOcr(
+                    fileBytes, guessImageMimeType(lowerName), tryOnline, normalizedMode,
+                    onlineBaseUrl, onlineModel, onlineApiKey, visionAvailable
+            );
+            usedOnlineOcr |= outcome.usedOnline;
+            usedOfflineOcr |= outcome.usedOffline;
+            onlineFallbackUsed |= outcome.fallbackToOffline;
+            if (!outcome.text.isBlank()) {
+                pages.add(Map.of("pageNumber", 1, "text", outcome.text));
+                totalChunks += textChunker.chunkText(outcome.text).size();
+            }
+        } else {
+            try (PDDocument pdDocument = Loader.loadPDF(fileBytes)) {
+                int pageCount = pdDocument.getNumberOfPages();
+                PDFTextStripper stripper = new PDFTextStripper();
+                PDFRenderer renderer = null;
+
+                for (int p = 1; p <= pageCount; p++) {
+                    if (Thread.currentThread().isInterrupted()) {
+                        throw new IOException("Extraction interrupted.");
+                    }
+                    stripper.setStartPage(p);
+                    stripper.setEndPage(p);
+                    String pageText = stripper.getText(pdDocument).trim();
+
+                    if (pageText.length() >= minDigitalChars) {
+                        usedDigital = true;
+                    } else {
+                        if (renderer == null) {
+                            renderer = new PDFRenderer(pdDocument);
+                        }
+                        BufferedImage bim = renderer.renderImageWithDPI(p - 1, 150f, ImageType.RGB);
+                        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                        ImageIO.write(bim, "png", baos);
+                        OcrOutcome outcome = runImageOcr(
+                                baos.toByteArray(), "image/png", tryOnline, normalizedMode,
+                                onlineBaseUrl, onlineModel, onlineApiKey, visionAvailable
+                        );
+                        visionAvailable = outcome.visionAvailable;
+                        usedOnlineOcr |= outcome.usedOnline;
+                        usedOfflineOcr |= outcome.usedOffline;
+                        onlineFallbackUsed |= outcome.fallbackToOffline;
+                        if (!outcome.text.isBlank()) {
+                            pageText = pageText.isEmpty() ? outcome.text : (pageText + "\n" + outcome.text);
+                        }
+                    }
+
+                    if (!pageText.isBlank()) {
+                        pages.add(Map.of("pageNumber", p, "text", pageText));
+                        totalChunks += textChunker.chunkText(pageText).size();
+                    }
+                }
+            }
+        }
+
+        if (pages.isEmpty()) {
+            throw new IllegalArgumentException("No readable text could be extracted from this file.");
+        }
+
+        Map<String, Object> result = new HashMap<>();
+        result.put("fileName", originalFilename);
+        result.put("pageCount", pages.size());
+        result.put("chunkCount", totalChunks);
+        result.put("fileSize", file.getSize());
+        result.put("extractionMethod", buildExtractionLabel(usedDigital, usedOnlineOcr, usedOfflineOcr, onlineFallbackUsed, normalizedMode, hasOnlineKey));
+        result.put("pages", pages);
+        return result;
     }
 
     private record OcrOutcome(String text, boolean usedOnline, boolean usedOffline, boolean fallbackToOffline, Boolean visionAvailable) {}

@@ -5,12 +5,14 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.stereotype.Repository;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
 @Repository
 public interface DocumentRepository extends JpaRepository<Document, String> {
     List<Document> findByUserIdOrderByUploadedAtDesc(Long userId);
+    List<Document> findByUploadedAtBefore(LocalDateTime cutoff);
     Optional<Document> findByIdAndUserId(String id, Long userId);
     Optional<Document> findByUserIdAndFileHash(Long userId, String fileHash);
     long countByUserId(Long userId);

@@ -1,6 +1,7 @@
 package com.secondbrain.dto;
 
 import jakarta.validation.constraints.NotBlank;
+import java.util.List;
 
 public class QueryRequest {
     @NotBlank(message = "Query cannot be empty")
@@ -25,6 +26,27 @@ public class QueryRequest {
     private String onlineBaseUrl;
 
     private String onlineModel;
+
+    private List<LocalChunkDto> localContextChunks;
+
+    public static class LocalChunkDto {
+        private String docId;
+        private String fileName;
+        private int pageNumber = 1;
+        private double score = 0.80;
+        private String text;
+
+        public String getDocId() { return docId; }
+        public void setDocId(String docId) { this.docId = docId; }
+        public String getFileName() { return fileName; }
+        public void setFileName(String fileName) { this.fileName = fileName; }
+        public int getPageNumber() { return pageNumber; }
+        public void setPageNumber(int pageNumber) { this.pageNumber = pageNumber; }
+        public double getScore() { return score; }
+        public void setScore(double score) { this.score = score; }
+        public String getText() { return text; }
+        public void setText(String text) { this.text = text; }
+    }
 
     public QueryRequest() {}
 
@@ -74,4 +96,7 @@ public class QueryRequest {
 
     public String getOnlineModel() { return onlineModel; }
     public void setOnlineModel(String onlineModel) { this.onlineModel = onlineModel; }
+
+    public List<LocalChunkDto> getLocalContextChunks() { return localContextChunks; }
+    public void setLocalContextChunks(List<LocalChunkDto> localContextChunks) { this.localContextChunks = localContextChunks; }
 }

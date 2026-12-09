@@ -1,5 +1,10 @@
 import React, { useState, useEffect, useRef } from 'react';
 import api from '../services/api';
+import {
+  getAllLocalDocuments,
+  saveLocalDocument,
+  deleteLocalDocument,
+} from '../services/localDocStore';
 import ConfirmModal from './ConfirmModal';
 import Toast from './Toast';
 import {
@@ -15,6 +20,8 @@ import {
   Loader2,
   Clock,
   Sparkles,
+  Cloud,
+  HardDrive,
 } from 'lucide-react';
 
 const INGESTION_STAGES = [
@@ -65,6 +72,7 @@ export default function DocumentLibrary() {
   const [deleting, setDeleting] = useState(false);
   const [toast, setToast] = useState(null);
   const [ocrMode, setOcrMode] = useState(() => localStorage.getItem('ocrMode') || 'AUTO');
+  const [storageSide, setStorageSide] = useState(() => localStorage.getItem('storageSide') || 'SERVER');
 
   const fileInputRef = useRef(null);
   const abortControllerRef = useRef(null);
@@ -100,8 +108,18 @@ export default function DocumentLibrary() {
 
   const loadDocuments = async () => {
     try {
-      const res = await api.get('/documents');
-      setDocuments(res.data.documents || []);
+      const [serverRes, localDocs] = await Promise.all([
+        api.get('/documents').catch(() => ({ data: { documents: [] } })),
+        getAllLocalDocuments(),
+      ]);
+      const serverDocs = (serverRes.data?.documents || []).map((d) => ({
+        ...d,
+        storageSide: d.storageSide || 'SERVER',
+      }));
+      const merged = [...serverDocs, ...localDocs].sort(
+        (a, b) => new Date(b.uploadedAt || 0) - new Date(a.uploadedAt || 0)
+      );
+      setDocuments(merged);
     } catch (err) {
       console.error('Failed to load documents:', err);
     }
@@ -210,6 +228,27 @@ export default function DocumentLibrary() {
 
     const controller = new AbortController();
     abortControllerRef.current = controller;
+
+    if (storageSide === 'LOCAL') {
+      const res = await api.post('/documents/extract-preview', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+        signal: controller.signal,
+      });
+      const data = res.data;
+      const localRecord = {
+        id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        fileName: data.fileName || item.file.name,
+        pageCount: data.pageCount || 1,
+        chunkCount: data.chunkCount || 1,
+        fileSize: data.fileSize || item.file.size,
+        uploadedAt: new Date().toISOString(),
+        extractionMethod: data.extractionMethod || 'Local IndexedDB',
+        storageSide: 'LOCAL',
+        pages: data.pages || [],
+      };
+      await saveLocalDocument(localRecord);
+      return localRecord;
+    }
 
     const url = forceReindex ? '/documents/upload?forceReindex=true' : '/documents/upload';
     const res = await api.post(url, formData, {
@@ -370,22 +409,26 @@ export default function DocumentLibrary() {
     }
   };
 
-  const handleDeleteClick = (docId, fileName) => {
-    setDeleteTarget({ id: docId, fileName });
+  const handleDeleteClick = (doc) => {
+    setDeleteTarget({ id: doc.id, fileName: doc.fileName, storageSide: doc.storageSide });
   };
 
   const confirmDelete = async () => {
     if (!deleteTarget || deleting) return;
     setDeleting(true);
     try {
-      await api.delete(`/documents/${deleteTarget.id}`);
+      if (deleteTarget.storageSide === 'LOCAL') {
+        await deleteLocalDocument(deleteTarget.id);
+      } else {
+        await api.delete(`/documents/${deleteTarget.id}`);
+      }
       const removedName = deleteTarget.fileName;
       setDeleteTarget(null);
       await loadDocuments();
       setToast({
         type: 'success',
         title: 'Document deleted',
-        text: `"${removedName}" and all its vector embeddings were removed.`,
+        text: `"${removedName}" was removed.`,
       });
     } catch (err) {
       const msg = err.response?.data?.message || 'Failed to delete document.';
@@ -444,52 +487,93 @@ export default function DocumentLibrary() {
         )}
 
         <form onSubmit={handleStartIngestion} className="space-y-4">
-          {/* Animated Multi-File Dropzone */}
-          <label
-            onDragOver={handleDragOver}
-            onDragEnter={handleDragEnter}
-            onDragLeave={handleDragLeave}
-            onDrop={handleDrop}
-            className={`relative overflow-hidden border-2 border-dashed rounded-2xl p-8 flex flex-col items-center justify-center gap-2.5 transition-all duration-200 bg-slate-950/40 ${
-              uploading
-                ? 'opacity-60 cursor-not-allowed border-slate-800'
-                : isDragging
-                ? 'scale-[1.01] border-blue-500 ring-4 ring-blue-500/15 bg-blue-500/5 cursor-copy'
-                : 'border-slate-800 hover:border-blue-500/50 hover:scale-[1.005] cursor-pointer'
-            }`}
-          >
-            {isDragging && (
-              <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-transparent via-blue-500/10 to-transparent animate-shimmer" />
-            )}
-
-            <div
-              className={`p-3.5 rounded-xl border transition-all duration-200 ${
-                isDragging
-                  ? 'bg-blue-500/20 border-blue-400 text-blue-300 animate-pulse scale-110'
-                  : 'bg-blue-500/10 border-blue-500/20 text-blue-400'
+          {/* Animated Multi-File Dropzone (Compacts to slim "Add more files" bar when queue is active) */}
+          {queue.length > 0 || uploading ? (
+            <label
+              onDragOver={handleDragOver}
+              onDragEnter={handleDragEnter}
+              onDragLeave={handleDragLeave}
+              onDrop={handleDrop}
+              className={`flex items-center justify-between gap-3 px-4 py-2.5 rounded-xl border border-dashed transition-all bg-slate-950/40 ${
+                uploading
+                  ? 'opacity-50 cursor-not-allowed border-slate-800'
+                  : isDragging
+                  ? 'border-blue-500 ring-2 ring-blue-500/20 bg-blue-500/5 cursor-copy'
+                  : 'border-slate-800 hover:border-blue-500/50 cursor-pointer'
               }`}
             >
-              <Upload className="w-6 h-6" />
-            </div>
+              <div className="flex items-center gap-2.5">
+                <div className="p-1.5 rounded-lg bg-blue-500/10 border border-blue-500/20 text-blue-400">
+                  <Upload className="w-4 h-4" />
+                </div>
+                <span className="text-xs font-medium text-slate-200">
+                  {uploading
+                    ? 'Ingestion in progress...'
+                    : isDragging
+                    ? 'Drop files to add to queue'
+                    : 'Add more files (.pdf, .png, .jpg, .webp)'}
+                </span>
+              </div>
+              {!uploading && (
+                <span className="px-2.5 py-1 rounded-lg bg-slate-800 text-slate-200 border border-slate-700 text-[11px] font-medium shrink-0">
+                  Browse
+                </span>
+              )}
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                disabled={uploading}
+                accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/*"
+                onChange={handleFileChange}
+                className="hidden"
+              />
+            </label>
+          ) : (
+            <label
+              onDragOver={handleDragOver}
+              onDragEnter={handleDragEnter}
+              onDragLeave={handleDragLeave}
+              onDrop={handleDrop}
+              className={`relative overflow-hidden border-2 border-dashed rounded-2xl p-8 flex flex-col items-center justify-center gap-2.5 transition-all duration-200 bg-slate-950/40 ${
+                isDragging
+                  ? 'scale-[1.01] border-blue-500 ring-4 ring-blue-500/15 bg-blue-500/5 cursor-copy'
+                  : 'border-slate-800 hover:border-blue-500/50 hover:scale-[1.005] cursor-pointer'
+              }`}
+            >
+              {isDragging && (
+                <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-transparent via-blue-500/10 to-transparent animate-shimmer" />
+              )}
 
-            <p className="text-xs font-medium text-slate-200 text-center">
-              {isDragging
-                ? 'Drop your study files here to add them to the queue!'
-                : 'Click or drag & drop one or more PDFs / handwritten note images'}
-            </p>
-            <span className="text-[11px] text-slate-500 font-mono text-center">
-              Multi-file supported · .pdf (typed or scanned/handwritten) and .png / .jpg / .webp
-            </span>
-            <input
-              ref={fileInputRef}
-              type="file"
-              multiple
-              disabled={uploading}
-              accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/*"
-              onChange={handleFileChange}
-              className="hidden"
-            />
-          </label>
+              <div
+                className={`p-3.5 rounded-xl border transition-all duration-200 ${
+                  isDragging
+                    ? 'bg-blue-500/20 border-blue-400 text-blue-300 animate-pulse scale-110'
+                    : 'bg-blue-500/10 border-blue-500/20 text-blue-400'
+                }`}
+              >
+                <Upload className="w-6 h-6" />
+              </div>
+
+              <p className="text-xs font-medium text-slate-200 text-center">
+                {isDragging
+                  ? 'Drop your study files here to add them to the queue!'
+                  : 'Click or drag & drop one or more PDFs / handwritten note images'}
+              </p>
+              <span className="text-[11px] text-slate-500 font-mono text-center">
+                Multi-file supported · .pdf (typed or scanned/handwritten) and .png / .jpg / .webp
+              </span>
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                disabled={uploading}
+                accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/*"
+                onChange={handleFileChange}
+                className="hidden"
+              />
+            </label>
+          )}
 
           {/* Upload Queue List */}
           {queue.length > 0 && (
@@ -677,6 +761,55 @@ export default function DocumentLibrary() {
             </div>
           )}
 
+          {/* Storage Target Selector: Server Side (max 2, 7d) vs Local Browser (IndexedDB) */}
+          <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-slate-950/60 border border-slate-800">
+            <div className="space-y-0.5">
+              <span className="text-[11px] font-semibold text-slate-200 block">
+                Storage Location
+              </span>
+              <span className="text-[10px] text-slate-400 block">
+                {storageSide === 'SERVER'
+                  ? 'Server Side: Syncs across devices (max 2 docs · auto-expires after 7 days).'
+                  : 'User Side (IndexedDB): Saved permanently on this browser (no 7-day limit).'}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1 p-0.5 bg-slate-900 border border-slate-800 rounded-lg">
+              <button
+                type="button"
+                disabled={uploading}
+                onClick={() => {
+                  setStorageSide('SERVER');
+                  localStorage.setItem('storageSide', 'SERVER');
+                }}
+                className={`flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium transition ${
+                  storageSide === 'SERVER'
+                    ? 'bg-blue-600 text-white shadow-sm'
+                    : 'bg-transparent text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                }`}
+              >
+                <Cloud className="w-3 h-3" />
+                <span>Server Side (7d)</span>
+              </button>
+              <button
+                type="button"
+                disabled={uploading}
+                onClick={() => {
+                  setStorageSide('LOCAL');
+                  localStorage.setItem('storageSide', 'LOCAL');
+                }}
+                className={`flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium transition ${
+                  storageSide === 'LOCAL'
+                    ? 'bg-blue-600 text-white shadow-sm'
+                    : 'bg-transparent text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                }`}
+              >
+                <HardDrive className="w-3 h-3" />
+                <span>Local (IndexedDB)</span>
+              </button>
+            </div>
+          </div>
+
           {/* Handwritten / Low-Text Extraction Mode Selector */}
           <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-slate-950/60 border border-slate-800">
             <div className="space-y-0.5">
@@ -714,12 +847,8 @@ export default function DocumentLibrary() {
                     }}
                     className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition ${
                       active
-                        ? opt.id === 'ONLINE'
-                          ? 'bg-violet-500/20 text-violet-300 border border-violet-500/40'
-                          : opt.id === 'OFFLINE'
-                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                          : 'bg-blue-600 text-white border border-blue-500'
-                        : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                        ? 'bg-blue-600 text-white shadow-sm'
+                        : 'bg-transparent text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 border border-transparent'
                     }`}
                   >
                     {opt.label}
@@ -789,23 +918,34 @@ export default function DocumentLibrary() {
             <thead className="bg-slate-950/80 text-slate-400 uppercase text-[10px] tracking-wider border-b border-slate-800">
               <tr>
                 <th className="p-3">File Name</th>
+                <th className="p-3">Storage</th>
                 <th className="p-3">Pages</th>
-                <th className="p-3">Vector Chunks</th>
+                <th className="p-3">Chunks</th>
                 <th className="p-3">Size</th>
-                <th className="p-3">Uploaded</th>
+                <th className="p-3">Uploaded / Expiry</th>
                 <th className="p-3 text-right">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/80">
               {documents.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="p-8 text-center text-slate-500 text-xs">
+                  <td colSpan={7} className="p-8 text-center text-slate-500 text-xs">
                     No documents uploaded yet. Upload your first PDF above.
                   </td>
                 </tr>
               ) : (
                 documents.map((doc) => {
                   const isNew = doc.id === recentDocId;
+                  const isLocal = doc.storageSide === 'LOCAL';
+                  const daysLeft =
+                    !isLocal && doc.expiresAt
+                      ? Math.max(
+                          0,
+                          Math.ceil(
+                            (new Date(doc.expiresAt).getTime() - Date.now()) / (1000 * 60 * 60 * 24)
+                          )
+                        )
+                      : null;
                   return (
                     <tr
                       key={doc.id}
@@ -822,19 +962,37 @@ export default function DocumentLibrary() {
                           </span>
                         )}
                       </td>
+                      <td className="p-3">
+                        {isLocal ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                            <HardDrive className="w-2.5 h-2.5" /> Local
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-blue-500/15 text-blue-400 border border-blue-500/30">
+                            <Cloud className="w-2.5 h-2.5" /> Server
+                          </span>
+                        )}
+                      </td>
                       <td className="p-3 text-slate-400 font-mono">{doc.pageCount}</td>
                       <td className="p-3 text-slate-400 font-mono">{doc.chunkCount}</td>
                       <td className="p-3 text-slate-500 font-mono">
                         {formatBytes(doc.fileSize)}
                       </td>
                       <td className="p-3 text-slate-500">
-                        {new Date(doc.uploadedAt).toLocaleDateString()}
+                        <div>{new Date(doc.uploadedAt).toLocaleDateString()}</div>
+                        <div className="text-[10px] text-slate-400">
+                          {isLocal
+                            ? 'Saved in browser'
+                            : daysLeft !== null
+                            ? `Expires in ${daysLeft}d`
+                            : '7-day retention'}
+                        </div>
                       </td>
                       <td className="p-3 text-right">
                         <button
-                          onClick={() => handleDeleteClick(doc.id, doc.fileName)}
+                          onClick={() => handleDeleteClick(doc)}
                           className="p-1.5 text-red-400 hover:text-red-300 hover:bg-red-500/10 rounded-lg transition"
-                          title="Delete document and chunks"
+                          title="Delete document"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>

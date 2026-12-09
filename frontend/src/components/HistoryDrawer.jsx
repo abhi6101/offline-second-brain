@@ -139,7 +139,10 @@ export default function HistoryDrawer({
     }
 
     if (modeFilter === 'ALL') return base;
-    return base.filter((t) => (t.mode || 'OFFLINE').toUpperCase() === modeFilter);
+    if (modeFilter === 'ONLINE') {
+      return base.filter((t) => (t.mode || 'OFFLINE').toUpperCase() === 'ONLINE');
+    }
+    return base.filter((t) => (t.mode || 'OFFLINE').toUpperCase() !== 'ONLINE');
   }, [threads, searchResults, isFullTextSearching, searchTerm, modeFilter]);
 
   const grouped = useMemo(
@@ -233,7 +236,6 @@ export default function HistoryDrawer({
           <div className="flex items-center gap-1 mt-2 p-0.5 bg-slate-950/80 border border-slate-800/80 rounded-lg">
             {[
               { id: 'ALL', label: 'All' },
-              { id: 'AUTO', label: 'Auto' },
               { id: 'ONLINE', label: 'Online' },
               { id: 'OFFLINE', label: 'Offline' },
             ].map((tab) => {
@@ -248,8 +250,6 @@ export default function HistoryDrawer({
                         ? 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/40'
                         : tab.id === 'OFFLINE'
                         ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                        : tab.id === 'AUTO'
-                        ? 'bg-blue-500/20 text-blue-300 border border-blue-500/40'
                         : 'bg-slate-800 text-slate-100 border border-slate-700'
                       : 'text-slate-400 hover:text-slate-200 border border-transparent'
                   }`}
@@ -306,14 +306,18 @@ export default function HistoryDrawer({
                           if (window.innerWidth < 1024) onClose();
                         }
                       }}
-                      className={`group relative flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs cursor-pointer transition ${isSelected
-                        ? 'bg-slate-800/90 text-white'
-                        : 'text-slate-300 hover:bg-slate-800/50 hover:text-white'
-                        }`}
+                      className={`group relative flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs cursor-pointer transition ${
+                        isSelected
+                          ? 'bg-blue-50 text-slate-900 border border-blue-200 dark:bg-slate-800/90 dark:text-white dark:border-transparent'
+                          : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800/50 dark:hover:text-white'
+                      }`}
                     >
                       <MessageSquare
-                        className={`w-3.5 h-3.5 shrink-0 ${isSelected ? 'text-blue-400' : 'text-slate-500 group-hover:text-slate-400'
-                          }`}
+                        className={`w-3.5 h-3.5 shrink-0 ${
+                          isSelected
+                            ? 'text-blue-600 dark:text-blue-400'
+                            : 'text-slate-400 group-hover:text-slate-600 dark:text-slate-500 dark:group-hover:text-slate-400'
+                        }`}
                       />
 
                       {isEditing ? (
@@ -361,14 +365,6 @@ export default function HistoryDrawer({
                                 >
                                   <Globe className="w-2.5 h-2.5" />
                                   <span>Online</span>
-                                </span>
-                              ) : thread.mode === 'AUTO' ? (
-                                <span
-                                  className="inline-flex items-center gap-0.5 px-1.5 py-0.2 bg-blue-500/15 text-blue-300 border border-blue-500/30 rounded text-[9px] shrink-0"
-                                  title="Auto mode (Offline first, Online fallback)"
-                                >
-                                  <Sparkles className="w-2.5 h-2.5" />
-                                  <span>Auto</span>
                                 </span>
                               ) : (
                                 <span

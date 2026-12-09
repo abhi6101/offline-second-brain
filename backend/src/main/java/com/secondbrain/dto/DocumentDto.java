@@ -10,6 +10,8 @@ public class DocumentDto {
     private long fileSize;
     private LocalDateTime uploadedAt;
     private String extractionMethod;
+    private String storageSide = "SERVER";
+    private LocalDateTime expiresAt;
 
     public DocumentDto() {}
     public DocumentDto(String id, String fileName, int pageCount, int chunkCount, long fileSize, LocalDateTime uploadedAt) {
@@ -19,6 +21,7 @@ public class DocumentDto {
         this.chunkCount = chunkCount;
         this.fileSize = fileSize;
         this.uploadedAt = uploadedAt;
+        this.expiresAt = uploadedAt != null ? uploadedAt.plusDays(7) : null;
     }
 
     public String getId() { return id; }
@@ -41,4 +44,10 @@ public class DocumentDto {
 
     public String getExtractionMethod() { return extractionMethod; }
     public void setExtractionMethod(String extractionMethod) { this.extractionMethod = extractionMethod; }
+
+    public String getStorageSide() { return storageSide; }
+    public void setStorageSide(String storageSide) { this.storageSide = storageSide; }
+
+    public LocalDateTime getExpiresAt() { return expiresAt; }
+    public void setExpiresAt(LocalDateTime expiresAt) { this.expiresAt = expiresAt; }
 }

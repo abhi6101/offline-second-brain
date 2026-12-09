@@ -94,6 +94,35 @@ public class QueryController {
         return item;
     }
 
+    private void mergeLocalChunks(List<Document> chunks, List<QueryRequest.LocalChunkDto> localChunks, Integer customTopK) {
+        if (localChunks == null || localChunks.isEmpty()) {
+            return;
+        }
+        for (QueryRequest.LocalChunkDto lc : localChunks) {
+            if (lc.getText() == null || lc.getText().isBlank()) continue;
+            Map<String, Object> meta = new HashMap<>();
+            meta.put("docId", lc.getDocId() != null ? lc.getDocId() : "local");
+            meta.put("fileName", lc.getFileName() != null ? lc.getFileName() : "Local Document");
+            meta.put("pageNumber", lc.getPageNumber());
+            meta.put("sourceType", "LOCAL");
+            Document doc = Document.builder()
+                    .id("local_" + UUID.randomUUID())
+                    .text(lc.getText())
+                    .metadata(meta)
+                    .score(lc.getScore())
+                    .build();
+            chunks.add(doc);
+        }
+        chunks.sort((a, b) -> Double.compare(
+                b.getScore() != null ? b.getScore() : 0.0,
+                a.getScore() != null ? a.getScore() : 0.0
+        ));
+        int limit = (customTopK != null && customTopK >= 1 && customTopK <= 20) ? customTopK : 5;
+        if (chunks.size() > limit) {
+            chunks.subList(limit, chunks.size()).clear();
+        }
+    }
+
     private String normalizeMode(String mode) {
         if ("ONLINE".equalsIgnoreCase(mode)) return "ONLINE";
         if ("AUTO".equalsIgnoreCase(mode)) return "AUTO";
@@ -154,19 +183,23 @@ public class QueryController {
         List<QueryLog> recentTurns = getRecentTurns(userId, thread.getId());
         boolean isOnline = "ONLINE".equalsIgnoreCase(request.getMode());
 
-        List<Document> chunks = Collections.emptyList();
+        List<Document> chunks = new ArrayList<>();
         double retrievalMs = 0.0;
-        if (!isOnline && ollamaStatusService.isOllamaReachable()) {
+        boolean isLocalOnlyFilter = request.getDocFilter() != null && request.getDocFilter().startsWith("local-");
+        if (!isOnline && !isLocalOnlyFilter && ollamaStatusService.isOllamaReachable()) {
             String searchQuery = buildContextualSearchQuery(request.getQuery(), recentTurns);
             long t0 = System.currentTimeMillis();
-            chunks = retrievalService.retrieveRelevantChunks(
+            chunks.addAll(retrievalService.retrieveRelevantChunks(
                     userId,
                     searchQuery,
                     request.getDocFilter(),
                     request.getTopK(),
-                    request.getSimilarityThreshold());
+                    request.getSimilarityThreshold()));
             long t1 = System.currentTimeMillis();
             retrievalMs = (double) (t1 - t0);
+        }
+        if (!isOnline) {
+            mergeLocalChunks(chunks, request.getLocalContextChunks(), request.getTopK());
         }
 
         QueryResponse response = groundedGenerationService.generateAnswer(
@@ -194,19 +227,23 @@ public class QueryController {
         boolean isOnline = "ONLINE".equalsIgnoreCase(request.getMode());
 
         // Online mode is completely independent from Offline PDFs & local Ollama embeddings
-        List<Document> chunks = Collections.emptyList();
+        List<Document> chunks = new ArrayList<>();
         double retrievalMs = 0.0;
-        if (!isOnline && ollamaStatusService.isOllamaReachable()) {
+        boolean isLocalOnlyFilter = request.getDocFilter() != null && request.getDocFilter().startsWith("local-");
+        if (!isOnline && !isLocalOnlyFilter && ollamaStatusService.isOllamaReachable()) {
             String searchQuery = buildContextualSearchQuery(request.getQuery(), recentTurns);
             long t0 = System.currentTimeMillis();
-            chunks = retrievalService.retrieveRelevantChunks(
+            chunks.addAll(retrievalService.retrieveRelevantChunks(
                     userId,
                     searchQuery,
                     request.getDocFilter(),
                     request.getTopK(),
-                    request.getSimilarityThreshold());
+                    request.getSimilarityThreshold()));
             long t1 = System.currentTimeMillis();
             retrievalMs = (double) (t1 - t0);
+        }
+        if (!isOnline) {
+            mergeLocalChunks(chunks, request.getLocalContextChunks(), request.getTopK());
         }
 
         return groundedGenerationService.streamAnswer(
