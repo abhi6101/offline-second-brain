@@ -51,7 +51,7 @@ app:
   security:
     admin:
       username: ${ADMIN_USERNAME:admin}
-      password: ${ADMIN_PASSWORD:1122}
+      password: ${ADMIN_PASSWORD:111222}
   rag:
     similarity-threshold: 0.40
     top-k: 5
