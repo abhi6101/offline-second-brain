@@ -71,4 +71,3 @@ app:
     api-key: ${ONLINE_API_KEY:}
   cors:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173,https://offline-second-brain.onrender.com}
-12
