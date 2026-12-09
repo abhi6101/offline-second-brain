@@ -1,0 +1,71 @@
+server:
+  port: 8080
+
+spring:
+  main:
+    allow-bean-definition-overriding: true
+  application:
+    name: second-brain-backend
+
+  # MySQL Local Database Configuration
+  datasource:
+    url: jdbc:mysql://${MYSQL_HOST:localhost}:${MYSQL_PORT:3306}/${MYSQL_DATABASE:second_brain_db}?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+    username: ${MYSQL_USER:root}
+    password: ${MYSQL_PASSWORD:abhi@q1w2}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 2
+      idle-timeout: 30000
+      connection-timeout: 5000
+
+  jpa:
+    hibernate:
+      ddl-auto: update
+    show-sql: false
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.MySQLDialect
+
+  # Spring AI & Ollama Configuration (100% Local / Offline)
+  ai:
+    ollama:
+      base-url: ${OLLAMA_BASE_URL:http://127.0.0.1:11434}
+      chat:
+        options:
+          model: ${LLM_MODEL:qwen2.5:3b}
+          temperature: 0.1
+      embedding:
+        options:
+          model: ${EMBEDDING_MODEL:nomic-embed-text}
+
+  servlet:
+    multipart:
+      max-file-size: 50MB
+      max-request-size: 50MB
+
+app:
+  jwt:
+    secret: ${JWT_SECRET:404E635266556A586E3272357538782F413F4428472B4B6250645367566B5970}
+    expiration-ms: 604800000 # 7 days
+  security:
+    admin:
+      username: ${ADMIN_USERNAME:admin}
+      password: ${ADMIN_PASSWORD:admin123}
+  rag:
+    similarity-threshold: 0.40
+    top-k: 5
+    chunk-size: 1800
+    chunk-overlap: 250
+    vector-store-file: ${VECTOR_STORE_FILE:./data/vector_store.json}
+  quotas:
+    max-documents-per-user: 25
+    max-chunks-per-user: 1000
+  uploads-dir: ${UPLOADS_DIR:./data/uploads}
+  ocr:
+    vision-model: ${OCR_VISION_MODEL:qwen2.5vl:3b}
+    min-digital-chars: 25
+  online:
+    base-url: ${ONLINE_BASE_URL:https://generativelanguage.googleapis.com/v1beta/openai}
+    model: ${ONLINE_MODEL:gemini-3.5-flash-lite}
+    api-key: ${ONLINE_API_KEY:}

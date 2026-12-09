@@ -1,0 +1,27 @@
+# Compiled class files & Maven build output
+backend/target/
+*.class
+
+# Node & Frontend dependencies and build output
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
+# Runtime data & uploads
+data/
+backend/data/
+uploads/
+*.db
+*.log
+
+# Environment variables & secrets
+.env
+.env.local
+*.env
+
+# IDE & Editor files
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db

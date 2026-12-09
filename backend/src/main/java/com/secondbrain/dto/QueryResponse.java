@@ -1,0 +1,67 @@
+package com.secondbrain.dto;
+
+import java.util.List;
+
+public class QueryResponse {
+    private String queryId;
+    private String answer;
+    private List<CitationDto> citations;
+    private double retrievalMs;
+    private double generationMs;
+    private double totalLatencyMs;
+    private boolean refused;
+    private double topSimilarityScore;
+    private String studyMode;
+    private String threadId;
+    private String threadTitle;
+
+    public QueryResponse() {}
+    public QueryResponse(String queryId, String answer, List<CitationDto> citations, double retrievalMs, double generationMs) {
+        this(queryId, answer, citations, retrievalMs, generationMs, false, 0.0, "STANDARD");
+    }
+
+    public QueryResponse(String queryId, String answer, List<CitationDto> citations, double retrievalMs, double generationMs, boolean refused, double topSimilarityScore, String studyMode) {
+        this.queryId = queryId;
+        this.answer = answer;
+        this.citations = citations;
+        this.retrievalMs = retrievalMs;
+        this.generationMs = generationMs;
+        this.totalLatencyMs = Math.round((retrievalMs + generationMs) * 10.0) / 10.0;
+        this.refused = refused;
+        this.topSimilarityScore = topSimilarityScore;
+        this.studyMode = studyMode != null ? studyMode : "STANDARD";
+    }
+
+    public String getQueryId() { return queryId; }
+    public void setQueryId(String queryId) { this.queryId = queryId; }
+
+    public String getAnswer() { return answer; }
+    public void setAnswer(String answer) { this.answer = answer; }
+
+    public List<CitationDto> getCitations() { return citations; }
+    public void setCitations(List<CitationDto> citations) { this.citations = citations; }
+
+    public double getRetrievalMs() { return retrievalMs; }
+    public void setRetrievalMs(double retrievalMs) { this.retrievalMs = retrievalMs; }
+
+    public double getGenerationMs() { return generationMs; }
+    public void setGenerationMs(double generationMs) { this.generationMs = generationMs; }
+
+    public double getTotalLatencyMs() { return totalLatencyMs; }
+    public void setTotalLatencyMs(double totalLatencyMs) { this.totalLatencyMs = totalLatencyMs; }
+
+    public boolean isRefused() { return refused; }
+    public void setRefused(boolean refused) { this.refused = refused; }
+
+    public double getTopSimilarityScore() { return topSimilarityScore; }
+    public void setTopSimilarityScore(double topSimilarityScore) { this.topSimilarityScore = topSimilarityScore; }
+
+    public String getStudyMode() { return studyMode; }
+    public void setStudyMode(String studyMode) { this.studyMode = studyMode; }
+
+    public String getThreadId() { return threadId; }
+    public void setThreadId(String threadId) { this.threadId = threadId; }
+
+    public String getThreadTitle() { return threadTitle; }
+    public void setThreadTitle(String threadTitle) { this.threadTitle = threadTitle; }
+}

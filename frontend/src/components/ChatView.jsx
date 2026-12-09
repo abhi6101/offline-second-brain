@@ -1,0 +1,1468 @@
+import React, { useState, useEffect, useRef } from 'react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import api from '../services/api';
+import HistoryDrawer from './HistoryDrawer';
+import QuizModal from './QuizModal';
+import {
+  Send,
+  ThumbsUp,
+  ThumbsDown,
+  Zap,
+  FileText,
+  Search,
+  Sparkles,
+  BookOpen,
+  Download,
+  SlidersHorizontal,
+  GraduationCap,
+  ListFilter,
+  CheckCircle,
+  HelpCircle,
+  RotateCcw,
+  PanelLeft,
+  MessageSquare,
+  Square,
+  Copy,
+  Check,
+  RefreshCw,
+  Wifi,
+  WifiOff,
+  Globe,
+  Eye,
+  EyeOff,
+  Pencil,
+  Paperclip,
+  X,
+  Loader2,
+  Mic,
+  MicOff,
+  Volume2,
+  VolumeX,
+  BrainCircuit
+} from 'lucide-react';
+
+const STUDY_MODES = [
+  { id: 'STANDARD', label: 'Standard Q&A', desc: 'Balanced academic explanation' },
+  { id: 'SUMMARY', label: 'Concise Summary', desc: 'Key bullet points & highlights' },
+  { id: 'EXAM', label: 'Exam Q&A', desc: 'High-yield points & test traps' },
+  { id: 'DEFINITIONS', label: 'Key Definitions', desc: 'Glossary terms & equations' },
+];
+
+export default function ChatView({ onInspectCitation }) {
+  const [messages, setMessages] = useState([
+    {
+      id: 'welcome',
+      role: 'assistant',
+      text: "### Welcome to your Offline Second Brain! 🎓\n\nAsk questions about your uploaded PDF study notes. Every answer is **strictly grounded** in your documents via local Ollama inference (`qwen2.5:3b`) with clickable source citations.\n\n*Tip: Choose a **Study Mode** below or select past notes from your **Study Notebook**!*",
+      citations: [],
+      latency: null,
+      studyMode: 'STANDARD',
+    },
+  ]);
+  const [input, setInput] = useState('');
+  const [scope, setScope] = useState('');
+  const [studyMode, setStudyMode] = useState('STANDARD');
+  const [topK, setTopK] = useState(5);
+  const [similarityThreshold, setSimilarityThreshold] = useState(0.40);
+  const [showTuning, setShowTuning] = useState(false);
+
+  // Offline (Strict PDF RAG) vs Online (ChatGPT + Web) Mode
+  const [aiMode, setAiMode] = useState(() => localStorage.getItem('aiMode') || 'OFFLINE');
+  const isOnline = aiMode === 'ONLINE';
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-ai-mode', isOnline ? 'online' : 'offline');
+  }, [isOnline]);
+  const [showOnlineSettings, setShowOnlineSettings] = useState(false);
+  const [useWebSearch, setUseWebSearch] = useState(() => localStorage.getItem('useWebSearch') !== 'false');
+  const [onlineBaseUrl, setOnlineBaseUrl] = useState(() => localStorage.getItem('onlineBaseUrl') || 'https://generativelanguage.googleapis.com/v1beta/openai');
+  const [onlineModel, setOnlineModel] = useState(() => {
+    const saved = localStorage.getItem('onlineModel');
+    if (!saved || saved === 'gemini-2.5-flash') {
+      if (saved === 'gemini-2.5-flash') localStorage.setItem('onlineModel', 'gemini-3.5-flash-lite');
+      return 'gemini-3.5-flash-lite';
+    }
+    return saved;
+  });
+  const [onlineApiKey, setOnlineApiKey] = useState(() => localStorage.getItem('onlineApiKey') || '');
+  const [showOnlineApiKey, setShowOnlineApiKey] = useState(false);
+  const [isEditingOnline, setIsEditingOnline] = useState(() => !localStorage.getItem('onlineApiKey'));
+  const [onlineSaved, setOnlineSaved] = useState(false);
+
+  const [documents, setDocuments] = useState([]);
+  const [threads, setThreads] = useState([]);
+  const [searchResults, setSearchResults] = useState(null);
+  const [searching, setSearching] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
+  );
+  const [activeThreadId, setActiveThreadId] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [streamingActive, setStreamingActive] = useState(false);
+  const [copiedId, setCopiedId] = useState(null);
+  const [uploadingPdf, setUploadingPdf] = useState(false);
+  const [uploadNotice, setUploadNotice] = useState(null);
+  const [quizOpen, setQuizOpen] = useState(false);
+  const [listening, setListening] = useState(false);
+  const [speakingMsgId, setSpeakingMsgId] = useState(null);
+
+  const messagesEndRef = useRef(null);
+  const searchTimerRef = useRef(null);
+  const abortControllerRef = useRef(null);
+  const pdfInputRef = useRef(null);
+  const recognitionRef = useRef(null);
+
+  useEffect(() => {
+    fetchDocuments();
+    fetchThreads();
+    return () => {
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.stop();
+        } catch {
+          // ignore cleanup error
+        }
+      }
+      if (typeof window !== 'undefined' && window.speechSynthesis) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
+
+  const handleToggleVoice = () => {
+    const SpeechRecognition =
+      typeof window !== 'undefined' &&
+      (window.SpeechRecognition || window.webkitSpeechRecognition);
+
+    if (!SpeechRecognition) {
+      setUploadNotice({
+        type: 'error',
+        text: 'Voice input is not supported in this browser. Try Chrome or Edge.',
+      });
+      return;
+    }
+
+    if (listening && recognitionRef.current) {
+      try {
+        recognitionRef.current.stop();
+      } catch {
+        // ignore
+      }
+      setListening(false);
+      return;
+    }
+
+    const recognition = new SpeechRecognition();
+    recognition.lang = 'en-US';
+    recognition.interimResults = true;
+    recognition.continuous = false;
+
+    const baseInput = input ? input.trim() + ' ' : '';
+
+    recognition.onresult = (event) => {
+      let transcript = '';
+      for (let i = 0; i < event.results.length; i++) {
+        transcript += event.results[i][0].transcript;
+      }
+      setInput(baseInput + transcript);
+    };
+
+    recognition.onerror = () => {
+      setListening(false);
+    };
+
+    recognition.onend = () => {
+      setListening(false);
+    };
+
+    recognitionRef.current = recognition;
+    setListening(true);
+    recognition.start();
+  };
+
+  const handleSpeak = (msg) => {
+    if (typeof window === 'undefined' || !window.speechSynthesis) return;
+
+    if (speakingMsgId === msg.id) {
+      window.speechSynthesis.cancel();
+      setSpeakingMsgId(null);
+      return;
+    }
+
+    window.speechSynthesis.cancel();
+    const cleanText = (msg.text || '')
+      .replace(/```[\s\S]*?```/g, ' code block ')
+      .replace(/[#*_`>]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    if (!cleanText) return;
+
+    const utterance = new SpeechSynthesisUtterance(cleanText);
+    utterance.rate = 1.02;
+    utterance.onend = () => setSpeakingMsgId(null);
+    utterance.onerror = () => setSpeakingMsgId(null);
+
+    setSpeakingMsgId(msg.id);
+    window.speechSynthesis.speak(utterance);
+  };
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages]);
+
+  const fetchDocuments = async () => {
+    try {
+      const res = await api.get('/documents');
+      setDocuments(res.data.documents || []);
+    } catch (err) {
+      console.error('Failed to load documents:', err);
+    }
+  };
+
+  const fetchThreads = async () => {
+    setHistoryLoading(true);
+    try {
+      const res = await api.get('/threads');
+      setThreads(res.data.threads || []);
+    } catch (err) {
+      console.error('Failed to load chat threads:', err);
+    } finally {
+      setHistoryLoading(false);
+    }
+  };
+
+  const handleSearchThreads = (term) => {
+    if (searchTimerRef.current) {
+      clearTimeout(searchTimerRef.current);
+    }
+    const trimmed = term.trim();
+    if (trimmed.length < 2) {
+      setSearchResults(null);
+      setSearching(false);
+      return;
+    }
+
+    setSearching(true);
+    searchTimerRef.current = setTimeout(async () => {
+      try {
+        const res = await api.get('/threads/search', { params: { q: trimmed } });
+        setSearchResults(res.data.threads || []);
+      } catch (err) {
+        console.error('Failed to search threads:', err);
+        setSearchResults([]);
+      } finally {
+        setSearching(false);
+      }
+    }, 250);
+  };
+
+  const executeStreamQuery = async (query, modeToUse = studyMode) => {
+    setLoading(true);
+    setStreamingActive(false);
+
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    let streamedMsgId = null;
+
+    try {
+      const token = localStorage.getItem('token');
+      const response = await fetch('/api/query/stream', {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          query,
+          threadId: activeThreadId || null,
+          docFilter: scope || null,
+          studyMode: modeToUse,
+          topK: Number(topK),
+          similarityThreshold: Number(similarityThreshold),
+          mode: aiMode,
+          useWebSearch,
+          onlineApiKey: onlineApiKey || null,
+          onlineBaseUrl: onlineBaseUrl || null,
+          onlineModel: onlineModel || null,
+        }),
+      });
+
+      if (!response.ok) {
+        let errText = `HTTP ${response.status}`;
+        try {
+          const errJson = await response.json();
+          errText = errJson.message || errText;
+        } catch {}
+        throw new Error(errText);
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder('utf-8');
+      let buffer = '';
+      let currentEvent = 'message';
+      let dataLines = [];
+
+      const dispatchEvent = (evtName, rawData) => {
+        if (!rawData) return;
+        let payload;
+        try {
+          payload = JSON.parse(rawData);
+        } catch {
+          return;
+        }
+
+        if (evtName === 'meta') {
+          streamedMsgId = payload.queryId;
+          setStreamingActive(true);
+          if (payload.threadId) {
+            setActiveThreadId(payload.threadId);
+          }
+          fetchThreads();
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: payload.queryId,
+              role: 'assistant',
+              text: '',
+              citations: payload.citations || [],
+              latency: null,
+              refused: false,
+              topSimilarityScore: payload.topSimilarityScore || 0,
+              studyMode: payload.studyMode || modeToUse,
+              mode: payload.mode || aiMode,
+              feedback: 0,
+              isStreaming: true,
+            },
+          ]);
+        } else if (evtName === 'token' && streamedMsgId) {
+          const chunkText = payload.text || '';
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === streamedMsgId ? { ...m, text: m.text + chunkText } : m
+            )
+          );
+        } else if (evtName === 'done' && streamedMsgId) {
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === streamedMsgId
+                ? {
+                    ...m,
+                    isStreaming: false,
+                    refused: payload.refused,
+                    topSimilarityScore: payload.topSimilarityScore,
+                    latency: {
+                      retrievalMs: payload.retrievalMs,
+                      generationMs: payload.generationMs,
+                      totalLatencyMs: payload.totalLatencyMs,
+                    },
+                  }
+                : m
+            )
+          );
+          if (payload.threadId) {
+            setActiveThreadId(payload.threadId);
+          }
+          fetchThreads();
+        } else if (evtName === 'error') {
+          if (streamedMsgId) {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === streamedMsgId
+                  ? {
+                      ...m,
+                      isStreaming: false,
+                      text: m.text || `⚠️ **Error:** ${payload.message}`,
+                    }
+                  : m
+              )
+            );
+          }
+        }
+      };
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split(/\r?\n/);
+        buffer = lines.pop() ?? '';
+
+        for (const line of lines) {
+          if (line === '') {
+            if (dataLines.length > 0) {
+              dispatchEvent(currentEvent, dataLines.join('\n'));
+              currentEvent = 'message';
+              dataLines = [];
+            }
+          } else if (line.startsWith('event:')) {
+            currentEvent = line.slice(6).trim();
+          } else if (line.startsWith('data:')) {
+            dataLines.push(line.slice(5).trimStart());
+          }
+        }
+      }
+      if (dataLines.length > 0) {
+        dispatchEvent(currentEvent, dataLines.join('\n'));
+      }
+    } catch (err) {
+      if (err.name === 'AbortError') {
+        if (streamedMsgId) {
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === streamedMsgId
+                ? {
+                    ...m,
+                    isStreaming: false,
+                    text: m.text ? `${m.text}\n\n*(Generation stopped)*` : '*(Generation stopped)*',
+                  }
+                : m
+            )
+          );
+        }
+      } else {
+        const errorMsg = {
+          id: Date.now().toString(),
+          role: 'assistant',
+          text: `⚠️ **Error:** ${err.message || 'Failed to generate answer. Ensure local Ollama is running.'}`,
+          citations: [],
+          latency: null,
+        };
+        setMessages((prev) => [...prev, errorMsg]);
+      }
+    } finally {
+      abortControllerRef.current = null;
+      setLoading(false);
+      setStreamingActive(false);
+    }
+  };
+
+  const handleSend = async (e) => {
+    e.preventDefault();
+    const query = input.trim();
+    if (!query || loading) return;
+
+    const userMsg = {
+      id: 'user-' + Date.now().toString(),
+      role: 'user',
+      text: query,
+      studyMode,
+    };
+
+    setMessages((prev) => [...prev, userMsg]);
+    setInput('');
+    await executeStreamQuery(query, studyMode);
+  };
+
+  const handleStopGenerating = () => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+    }
+  };
+
+  const handleCopyAnswer = async (msg) => {
+    let textToCopy = msg.text || '';
+    if (msg.citations && msg.citations.length > 0) {
+      textToCopy += '\n\nSources:\n' + msg.citations
+        .map((c, idx) => `${idx + 1}. ${c.fileName} (Page ${c.pageNumber}, ${Math.round(c.score * 100)}% match)`)
+        .join('\n');
+    }
+    try {
+      await navigator.clipboard.writeText(textToCopy);
+      setCopiedId(msg.id);
+      setTimeout(() => setCopiedId((prev) => (prev === msg.id ? null : prev)), 2000);
+    } catch (err) {
+      console.error('Clipboard copy failed:', err);
+    }
+  };
+
+  const handleRegenerate = async (assistantIndex) => {
+    if (loading) return;
+    // Find the preceding user message
+    let promptText = null;
+    for (let i = assistantIndex - 1; i >= 0; i--) {
+      if (messages[i].role === 'user') {
+        promptText = messages[i].text;
+        break;
+      }
+    }
+    if (!promptText) return;
+
+    const userMsg = {
+      id: 'user-' + Date.now().toString(),
+      role: 'user',
+      text: promptText,
+      studyMode,
+    };
+    setMessages((prev) => [...prev, userMsg]);
+    await executeStreamQuery(promptText, studyMode);
+  };
+
+  const handleChatPdfUpload = async (file) => {
+    if (!file) return;
+    const lower = file.name.toLowerCase();
+    const isSupported =
+      lower.endsWith('.pdf') ||
+      lower.endsWith('.png') ||
+      lower.endsWith('.jpg') ||
+      lower.endsWith('.jpeg') ||
+      lower.endsWith('.webp');
+    if (!isSupported) {
+      setUploadNotice({ type: 'error', text: 'Only PDF or note images (PNG, JPG, WEBP) are supported.' });
+      setTimeout(() => setUploadNotice(null), 4000);
+      return;
+    }
+
+    setUploadingPdf(true);
+    setUploadNotice(null);
+
+    const formData = new FormData();
+    formData.append('file', file);
+
+    try {
+      const res = await api.post('/documents/upload', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      });
+      const doc = res.data.document;
+      await fetchDocuments();
+      if (doc?.id) {
+        setScope(doc.id);
+      }
+      setUploadNotice({
+        type: 'success',
+        text: `Attached "${doc?.fileName || file.name}" (${doc?.pageCount || '?'} pages) — chat scoped to this PDF.`,
+      });
+      setTimeout(() => setUploadNotice(null), 5000);
+    } catch (err) {
+      if (err.response?.status === 409 && err.response?.data?.existingDocId) {
+        const existingId = err.response.data.existingDocId;
+        const existingName = err.response.data.fileName || file.name;
+        await fetchDocuments();
+        setScope(existingId);
+        setUploadNotice({
+          type: 'success',
+          text: `Selected already-indexed PDF "${existingName}" for this chat.`,
+        });
+        setTimeout(() => setUploadNotice(null), 5000);
+      } else {
+        setUploadNotice({
+          type: 'error',
+          text: err.response?.data?.message || 'Failed to upload PDF.',
+        });
+        setTimeout(() => setUploadNotice(null), 5000);
+      }
+    } finally {
+      setUploadingPdf(false);
+      if (pdfInputRef.current) {
+        pdfInputRef.current.value = '';
+      }
+    }
+  };
+
+  const handleFeedback = async (queryId, score) => {
+    try {
+      await api.post('/feedback', { queryId, feedback: score });
+      setMessages((prev) =>
+        prev.map((m) => (m.id === queryId ? { ...m, feedback: score } : m))
+      );
+    } catch (err) {
+      console.error('Failed to submit feedback:', err);
+    }
+  };
+
+  const handleSelectThread = async (thread) => {
+    setActiveThreadId(thread.id);
+    try {
+      const res = await api.get(`/threads/${thread.id}`);
+      const threadMode = res.data.thread?.mode || thread.mode || 'OFFLINE';
+      setAiMode(threadMode);
+      localStorage.setItem('aiMode', threadMode);
+
+      const turns = res.data.messages || [];
+      if (turns.length === 0) {
+        setMessages([]);
+        return;
+      }
+
+      const loadedMessages = [];
+      for (const item of turns) {
+        loadedMessages.push({
+          id: 'user-' + item.id,
+          role: 'user',
+          text: item.queryText,
+          studyMode: item.studyMode || 'STANDARD',
+        });
+        loadedMessages.push({
+          id: item.id,
+          role: 'assistant',
+          text: item.responseText,
+          citations: item.citations || [],
+          latency: {
+            retrievalMs: item.retrievalMs,
+            generationMs: item.generationMs,
+            totalLatencyMs:
+              item.totalLatencyMs ||
+              Math.round((item.retrievalMs + item.generationMs) * 10) / 10,
+          },
+          refused: item.refused,
+          topSimilarityScore: item.topSimilarityScore,
+          studyMode: item.studyMode || 'STANDARD',
+          mode: threadMode,
+          feedback: item.feedback || 0,
+        });
+      }
+
+      const lastTurn = turns[turns.length - 1];
+      if (lastTurn?.studyMode) {
+        setStudyMode(lastTurn.studyMode);
+      }
+      setMessages(loadedMessages);
+    } catch (err) {
+      console.error('Failed to load thread messages:', err);
+    }
+  };
+
+  const handleNewChat = () => {
+    setActiveThreadId(null);
+    setMessages([
+      {
+        id: 'welcome',
+        role: 'assistant',
+        text: "### Ready for your next study topic! 🎓\n\nAsk questions about your uploaded notes or select a past conversation from the sidebar.",
+        citations: [],
+        latency: null,
+        studyMode,
+      },
+    ]);
+  };
+
+  const handleRenameThread = async (id, title) => {
+    try {
+      await api.patch(`/threads/${id}`, { title });
+      setThreads((prev) =>
+        prev.map((t) => (t.id === id ? { ...t, title } : t))
+      );
+    } catch (err) {
+      console.error('Failed to rename conversation:', err);
+    }
+  };
+
+  const handleTogglePinThread = async (thread) => {
+    try {
+      const nextPinned = !thread.pinned;
+      await api.patch(`/threads/${thread.id}`, { pinned: nextPinned });
+      fetchThreads();
+    } catch (err) {
+      console.error('Failed to pin/unpin conversation:', err);
+    }
+  };
+
+  const handleDeleteThread = async (id) => {
+    try {
+      await api.delete(`/threads/${id}`);
+      setThreads((prev) => prev.filter((t) => t.id !== id));
+      if (activeThreadId === id) {
+        handleNewChat();
+      }
+    } catch (err) {
+      console.error('Failed to delete conversation:', err);
+    }
+  };
+
+  const handleClearThreads = async () => {
+    try {
+      await api.delete('/threads');
+      setThreads([]);
+      handleNewChat();
+    } catch (err) {
+      console.error('Failed to clear conversations:', err);
+    }
+  };
+
+  const handleExportMarkdown = () => {
+    let md = `# Offline Second Brain — Study Session Export\n\n`;
+    md += `*Exported on: ${new Date().toLocaleString()}*\n\n---\n\n`;
+
+    messages.forEach((m, idx) => {
+      if (m.role === 'user') {
+        md += `### 🧑 Student Question (${m.studyMode || 'Standard'}):\n> ${m.text}\n\n`;
+      } else if (m.role === 'assistant' && m.id !== 'welcome') {
+        md += `### 🤖 Grounded Second Brain Answer:\n${m.text}\n\n`;
+
+        if (m.citations && m.citations.length > 0) {
+          md += `#### 📚 Source Citations:\n`;
+          md += `| Source # | Document File | Page | Similarity Match |\n`;
+          md += `|---|---|---|---|\n`;
+          m.citations.forEach((c, cIdx) => {
+            md += `| ${cIdx + 1} | \`${c.fileName}\` | Page ${c.pageNumber} | ${Math.round(c.score * 100)}% |\n`;
+          });
+          md += `\n`;
+        }
+
+        if (m.latency) {
+          md += `*Latency: Retrieval ${m.latency.retrievalMs}ms | Generation ${m.latency.generationMs}ms | Total ${m.latency.totalLatencyMs}ms*\n\n`;
+        }
+        md += `---\n\n`;
+      }
+    });
+
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.setAttribute('download', `SecondBrain_StudyNotes_${Date.now()}.md`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  return (
+    <div className="flex h-[calc(100vh-80px)] w-full overflow-hidden">
+      {/* Collapsible ChatGPT-Style History Sidebar */}
+      <HistoryDrawer
+        isOpen={historyOpen}
+        onClose={() => setHistoryOpen(false)}
+        threads={threads}
+        searchResults={searchResults}
+        searching={searching}
+        loading={historyLoading}
+        selectedId={activeThreadId}
+        onSelect={handleSelectThread}
+        onSearch={handleSearchThreads}
+        onRename={handleRenameThread}
+        onTogglePin={handleTogglePinThread}
+        onDelete={handleDeleteThread}
+        onClear={handleClearThreads}
+        onNewChat={handleNewChat}
+      />
+
+      {/* Main Chat & Study Area */}
+      <div className="flex-1 flex flex-col h-full max-w-5xl mx-auto w-full px-4 py-3 gap-3 overflow-hidden">
+        {/* Top Control Bar: Sidebar Toggle, Scope, Tuning, Export */}
+        <div
+          className={`bg-slate-900 border rounded-xl px-3.5 py-2 flex flex-wrap items-center justify-between text-xs gap-2 shrink-0 transition-colors duration-300 ${
+            isOnline
+              ? 'border-violet-500/40 shadow-sm shadow-violet-500/10'
+              : 'border-emerald-500/35 shadow-sm shadow-emerald-500/10'
+          }`}
+        >
+          <div className="flex items-center gap-2 flex-1 min-w-[240px]">
+            <button
+              onClick={() => setHistoryOpen(!historyOpen)}
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium transition ${
+                historyOpen
+                  ? 'bg-blue-600/20 text-blue-400 border-blue-500/40'
+                  : 'bg-slate-950/60 hover:bg-slate-800 text-slate-300 border-slate-800'
+              }`}
+              title={historyOpen ? 'Hide chat history sidebar' : 'Show chat history sidebar'}
+            >
+              <PanelLeft className="w-3.5 h-3.5 text-blue-400" />
+              <span>Chats</span>
+              <span className="px-1.5 py-0.2 bg-slate-800 text-slate-400 rounded-full font-mono text-[10px]">
+                {threads.length}
+              </span>
+            </button>
+
+            <div className="h-4 w-[1px] bg-slate-800 mx-1 hidden sm:block" />
+
+            {aiMode === 'OFFLINE' ? (
+              <>
+                <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <select
+                  value={scope}
+                  onChange={(e) => setScope(e.target.value)}
+                  className="bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1 text-xs text-slate-200 outline-none focus:border-blue-500 max-w-xs flex-1 truncate"
+                >
+                  <option value="">All Uploaded Notes</option>
+                  {documents.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      Only: {d.fileName}
+                    </option>
+                  ))}
+                </select>
+              </>
+            ) : (
+              <div className="flex items-center gap-1.5 text-[11px] text-indigo-300 px-2 py-1 bg-indigo-500/10 border border-indigo-500/20 rounded-lg truncate">
+                <Globe className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                <span className="truncate">
+                  Online ChatGPT ({onlineModel || 'Cloud AI'}) — No offline PDF connection
+                </span>
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2">
+            {/* Offline vs Online Segmented Switch */}
+            <div className="flex items-center bg-slate-950 border border-slate-800 rounded-lg p-0.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setAiMode('OFFLINE');
+                  localStorage.setItem('aiMode', 'OFFLINE');
+                  setShowOnlineSettings(false);
+                }}
+                className={`flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium transition ${
+                  aiMode === 'OFFLINE'
+                    ? 'bg-emerald-600/20 text-emerald-300 border border-emerald-500/40'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+                title="100% Offline Local RAG (Strict PDF notes only, zero internet)"
+              >
+                <WifiOff className="w-3 h-3" />
+                <span>Offline</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAiMode('ONLINE');
+                  localStorage.setItem('aiMode', 'ONLINE');
+                }}
+                className={`flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium transition ${
+                  aiMode === 'ONLINE'
+                    ? 'bg-indigo-600/25 text-indigo-300 border border-indigo-500/40'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+                title="Online ChatGPT Mode (General AI + Live Web Search + optional Cloud API Key)"
+              >
+                <Globe className="w-3 h-3" />
+                <span>Online</span>
+              </button>
+            </div>
+
+            {aiMode === 'ONLINE' && (
+              <button
+                type="button"
+                onClick={() => setShowOnlineSettings(!showOnlineSettings)}
+                className={`flex items-center gap-1 px-2.5 py-1 text-[11px] rounded-lg border transition ${
+                  showOnlineSettings
+                    ? 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40'
+                    : 'bg-slate-950/60 hover:bg-slate-800 text-slate-300 border-slate-800'
+                }`}
+                title="Configure Web Search & Optional Cloud API Key"
+              >
+                <Wifi className="w-3 h-3 text-indigo-400" />
+                <span className="hidden md:inline">Online Setup</span>
+              </button>
+            )}
+
+            {aiMode === 'OFFLINE' && (
+              <button
+                onClick={() => setShowTuning(!showTuning)}
+                className={`flex items-center gap-1.5 px-2.5 py-1 text-[11px] rounded-lg border transition ${
+                  showTuning
+                    ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                    : 'bg-slate-950/60 hover:bg-slate-800 text-slate-400 border-slate-800'
+                }`}
+                title="Retrieval Tuning Controls"
+              >
+                <SlidersHorizontal className="w-3 h-3 text-amber-400" />
+                <span className="hidden sm:inline">RAG Tuning</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setQuizOpen(true)}
+              className="flex items-center gap-1.5 px-2.5 py-1 text-[11px] rounded-lg border bg-purple-600/15 hover:bg-purple-600/25 text-purple-300 hover:text-purple-100 border-purple-500/30 transition"
+              title="Generate MCQ Quiz & Flashcards from your PDFs or topic"
+            >
+              <BrainCircuit className="w-3 h-3 text-purple-400" />
+              <span className="hidden sm:inline">Quiz Me</span>
+            </button>
+
+            <button
+              onClick={handleExportMarkdown}
+              disabled={messages.length <= 1}
+              className="flex items-center gap-1.5 px-2.5 py-1 text-[11px] rounded-lg border bg-slate-950/60 hover:bg-slate-800 text-slate-300 hover:text-white border-slate-800 disabled:opacity-40 transition"
+              title="Export Current Study Session to Markdown"
+            >
+              <Download className="w-3 h-3 text-emerald-400" />
+              <span className="hidden sm:inline">Export .md</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Online Mode Settings Drawer (Collapsible) */}
+        {aiMode === 'ONLINE' && showOnlineSettings && (
+          <div className="bg-slate-900/90 border border-indigo-500/30 rounded-xl p-3 text-xs space-y-3 shrink-0 shadow-lg">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Globe className="w-4 h-4 text-indigo-400" />
+                <span className="font-semibold text-indigo-200">Online ChatGPT Mode Settings</span>
+                {onlineApiKey.trim() ? (
+                  <span className="px-2 py-0.5 bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 rounded-full text-[10px]">
+                    Using your API key
+                  </span>
+                ) : (
+                  <span className="text-[10px] text-slate-400">
+                    (Paste your own key below, or leave blank for free Web + Qwen2.5)
+                  </span>
+                )}
+              </div>
+              <label className="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={useWebSearch}
+                  onChange={(e) => {
+                    setUseWebSearch(e.target.checked);
+                    localStorage.setItem('useWebSearch', String(e.target.checked));
+                  }}
+                  className="accent-indigo-500"
+                />
+                <span>Include Live Web Search (Wikipedia &amp; DuckDuckGo)</span>
+              </label>
+            </div>
+
+            {!isEditingOnline ? (
+              <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-950/70 border border-slate-800 rounded-lg px-3 py-2.5">
+                <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-300 min-w-0">
+                  <div>
+                    <span className="text-slate-500">Model: </span>
+                    <span className="font-mono text-indigo-300">{onlineModel}</span>
+                  </div>
+                  <div className="truncate max-w-xs">
+                    <span className="text-slate-500">URL: </span>
+                    <span className="font-mono text-slate-300">{onlineBaseUrl}</span>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <span className="text-slate-500">Key: </span>
+                    <span className="font-mono text-emerald-300">
+                      {onlineApiKey
+                        ? showOnlineApiKey
+                          ? onlineApiKey
+                          : `${onlineApiKey.slice(0, 6)}••••••${onlineApiKey.slice(-4)}`
+                        : 'Not set'}
+                    </span>
+                    {onlineApiKey && (
+                      <button
+                        type="button"
+                        onClick={() => setShowOnlineApiKey(!showOnlineApiKey)}
+                        className="p-0.5 text-slate-400 hover:text-slate-200 rounded"
+                        title={showOnlineApiKey ? 'Hide API key' : 'Show API key'}
+                      >
+                        {showOnlineApiKey ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  {onlineSaved && (
+                    <span className="text-[11px] text-emerald-400 flex items-center gap-1">
+                      <Check className="w-3.5 h-3.5" />
+                      Saved!
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setIsEditingOnline(true)}
+                    className="px-3 py-1 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 rounded-lg text-xs font-medium flex items-center gap-1.5 transition"
+                  >
+                    <Pencil className="w-3 h-3 text-indigo-400" />
+                    <span>Edit</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                {/* Quick Provider Presets */}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[10px] text-slate-400 uppercase tracking-wider font-medium mr-1">
+                    Presets:
+                  </span>
+                  {[
+                    {
+                      label: 'Google AI Studio (Gemini)',
+                      url: 'https://generativelanguage.googleapis.com/v1beta/openai',
+                      model: 'gemini-3.5-flash-lite',
+                    },
+                    {
+                      label: 'OpenAI',
+                      url: 'https://api.openai.com/v1',
+                      model: 'gpt-4o-mini',
+                    },
+                    {
+                      label: 'Groq',
+                      url: 'https://api.groq.com/openai/v1',
+                      model: 'llama-3.3-70b-versatile',
+                    },
+                  ].map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => {
+                        setOnlineBaseUrl(preset.url);
+                        setOnlineModel(preset.model);
+                      }}
+                      className={`px-2 py-1 rounded-md text-[10px] font-medium border transition ${
+                        onlineBaseUrl === preset.url
+                          ? 'bg-indigo-600/30 text-indigo-200 border-indigo-400/50'
+                          : 'bg-slate-950/70 hover:bg-slate-800 text-slate-300 border-slate-800'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <input
+                    type="text"
+                    value={onlineBaseUrl}
+                    onChange={(e) => setOnlineBaseUrl(e.target.value)}
+                    placeholder="API Base URL (e.g. https://api.openai.com/v1)"
+                    className="bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 outline-none focus:border-indigo-500"
+                  />
+                  <input
+                    type="text"
+                    value={onlineModel}
+                    onChange={(e) => setOnlineModel(e.target.value)}
+                    placeholder="Model (e.g. gpt-4o-mini)"
+                    className="bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 outline-none focus:border-indigo-500"
+                  />
+                  <div className="relative flex items-center">
+                    <input
+                      type={showOnlineApiKey ? 'text' : 'password'}
+                      value={onlineApiKey}
+                      onChange={(e) => setOnlineApiKey(e.target.value)}
+                      placeholder="Paste your API Key (Gemini / OpenAI / Groq)"
+                      className="w-full bg-slate-950 border border-slate-800 rounded-lg pl-2.5 pr-14 py-1.5 text-xs text-slate-200 outline-none focus:border-indigo-500"
+                    />
+                    <div className="absolute right-1.5 flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setShowOnlineApiKey(!showOnlineApiKey)}
+                        className="p-1 text-slate-400 hover:text-slate-200 rounded"
+                        title={showOnlineApiKey ? 'Hide API key' : 'Show API key'}
+                      >
+                        {showOnlineApiKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                      </button>
+                      {onlineApiKey && (
+                        <button
+                          type="button"
+                          onClick={() => setOnlineApiKey('')}
+                          className="px-1.5 py-0.5 text-[10px] text-slate-400 hover:text-red-400 hover:bg-red-500/10 rounded"
+                          title="Clear API key"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  {localStorage.getItem('onlineApiKey') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOnlineBaseUrl(localStorage.getItem('onlineBaseUrl') || 'https://generativelanguage.googleapis.com/v1beta/openai');
+                        setOnlineModel(localStorage.getItem('onlineModel') || 'gemini-3.5-flash-lite');
+                        setOnlineApiKey(localStorage.getItem('onlineApiKey') || '');
+                        setIsEditingOnline(false);
+                      }}
+                      className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs transition"
+                    >
+                      Cancel
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      localStorage.setItem('onlineBaseUrl', onlineBaseUrl.trim());
+                      localStorage.setItem('onlineModel', onlineModel.trim());
+                      if (onlineApiKey.trim()) {
+                        localStorage.setItem('onlineApiKey', onlineApiKey.trim());
+                      } else {
+                        localStorage.removeItem('onlineApiKey');
+                      }
+                      localStorage.setItem('useWebSearch', String(useWebSearch));
+                      setOnlineApiKey(onlineApiKey.trim());
+                      setIsEditingOnline(false);
+                      setOnlineSaved(true);
+                      setTimeout(() => setOnlineSaved(false), 2000);
+                    }}
+                    className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 transition shadow-md shadow-indigo-600/20"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span>Save API Settings</span>
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
+        {/* Runtime Tuning Sliders Drawer (Collapsible, Offline only) */}
+        {aiMode === 'OFFLINE' && showTuning && (
+          <div className="bg-slate-900/90 border border-amber-500/30 rounded-xl p-3 text-xs grid grid-cols-1 sm:grid-cols-2 gap-4 shrink-0 shadow-lg animate-in fade-in duration-150">
+            <div className="space-y-1">
+              <div className="flex justify-between text-[11px]">
+                <span className="text-slate-300 font-medium">Top-K Chunks Retrieved:</span>
+                <span className="font-mono text-amber-400 font-bold">{topK} chunks</span>
+              </div>
+              <input
+                type="range"
+                min="1"
+                max="10"
+                step="1"
+                value={topK}
+                onChange={(e) => setTopK(Number(e.target.value))}
+                className="w-full accent-amber-500 cursor-pointer h-1.5 bg-slate-800 rounded-lg"
+              />
+              <p className="text-[10px] text-slate-500">Number of candidate excerpts passed to Qwen2.5</p>
+            </div>
+
+            <div className="space-y-1">
+              <div className="flex justify-between text-[11px]">
+                <span className="text-slate-300 font-medium">Similarity Cutoff:</span>
+                <span className="font-mono text-amber-400 font-bold">{Math.round(similarityThreshold * 100)}%</span>
+              </div>
+              <input
+                type="range"
+                min="0.10"
+                max="0.80"
+                step="0.05"
+                value={similarityThreshold}
+                onChange={(e) => setSimilarityThreshold(Number(e.target.value))}
+                className="w-full accent-amber-500 cursor-pointer h-1.5 bg-slate-800 rounded-lg"
+              />
+              <p className="text-[10px] text-slate-500">Excerpts below this similarity score trigger strict refusal</p>
+            </div>
+          </div>
+        )}
+
+        {/* Messages Scroll Area */}
+        <div
+          className={`flex-1 overflow-y-auto bg-slate-900/60 border rounded-2xl p-4 space-y-4 transition-colors duration-300 ${
+            isOnline ? 'border-violet-500/30' : 'border-emerald-500/25'
+          }`}
+        >
+          {messages.map((msg, msgIdx) => (
+            <div
+              key={msg.id}
+              className={`flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'}`}
+            >
+              <div
+                className={`max-w-[88%] rounded-2xl p-4 text-xs leading-relaxed space-y-3 ${
+                  msg.role === 'user'
+                    ? isOnline
+                      ? 'bg-violet-600 text-white rounded-tr-none'
+                      : 'bg-emerald-600 text-white rounded-tr-none'
+                    : 'bg-slate-900 border border-slate-800 text-slate-200 rounded-tl-none shadow-md'
+                }`}
+              >
+                {/* Header tag for assistant response */}
+                {msg.role === 'assistant' && msg.studyMode && msg.id !== 'welcome' && (
+                  <div className="flex items-center justify-between pb-1.5 border-b border-slate-800/80 text-[10px] text-slate-400">
+                    <div className="flex items-center gap-2">
+                      <span className="flex items-center gap-1 font-semibold text-blue-400">
+                        <GraduationCap className="w-3 h-3" />
+                        {STUDY_MODES.find((m) => m.id === msg.studyMode)?.label || msg.studyMode}
+                      </span>
+                      {msg.mode === 'ONLINE' ? (
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.2 bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 rounded text-[9px]">
+                          <Globe className="w-2.5 h-2.5" /> Online
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.2 bg-emerald-500/10 text-emerald-300 border border-emerald-500/20 rounded text-[9px]">
+                          <WifiOff className="w-2.5 h-2.5" /> Offline
+                        </span>
+                      )}
+                    </div>
+                    {msg.topSimilarityScore > 0 && (
+                      <span className="font-mono text-slate-500">
+                        Top match: {Math.round(msg.topSimilarityScore * 100)}%
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                {msg.role === 'user' ? (
+                  <p className="whitespace-pre-wrap">{msg.text}</p>
+                ) : (
+                  <div className="prose prose-invert prose-xs max-w-none space-y-2">
+                    <ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.text}</ReactMarkdown>
+                    {msg.isStreaming && (
+                      <span className="inline-block w-2 h-3.5 bg-blue-400 animate-pulse rounded-sm align-middle ml-1" />
+                    )}
+                  </div>
+                )}
+
+                {/* Citations Pills */}
+                {msg.citations && msg.citations.length > 0 && (
+                  <div className="pt-2 border-t border-dashed border-slate-800 space-y-1.5">
+                    <span className="text-[10px] font-semibold tracking-wider uppercase text-slate-400">
+                      Source Citations:
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {msg.citations.map((c, i) => (
+                        <button
+                          key={i}
+                          onClick={() => onInspectCitation(c)}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-blue-500/10 hover:bg-blue-500/20 border border-blue-500/30 text-blue-400 text-[11px] rounded-lg transition"
+                        >
+                          <FileText className="w-3 h-3" />
+                          <span>
+                            {c.fileName} (Page {c.pageNumber})
+                          </span>
+                          <span className="font-mono text-[10px] text-blue-300">
+                            {Math.round(c.score * 100)}% match
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Latency & Feedback Bar */}
+                {msg.latency && (
+                  <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between text-[10px] text-slate-500">
+                    <div className="flex items-center gap-1.5">
+                      <Zap className="w-3 h-3 text-amber-400" />
+                      <span>
+                        Ret: <strong>{msg.latency.retrievalMs}ms</strong> | Gen:{' '}
+                        <strong>{msg.latency.generationMs}ms</strong> | Total:{' '}
+                        <strong>{msg.latency.totalLatencyMs}ms</strong>
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => handleSpeak(msg)}
+                        className={`p-1 rounded hover:bg-slate-800 transition ${
+                          speakingMsgId === msg.id
+                            ? 'text-purple-400 bg-purple-500/10'
+                            : 'text-slate-400 hover:text-slate-200'
+                        }`}
+                        title={speakingMsgId === msg.id ? 'Stop reading aloud' : 'Read answer aloud'}
+                      >
+                        {speakingMsgId === msg.id ? (
+                          <VolumeX className="w-3.5 h-3.5" />
+                        ) : (
+                          <Volume2 className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                      <button
+                        onClick={() => handleCopyAnswer(msg)}
+                        className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-slate-200 transition"
+                        title="Copy answer with citations"
+                      >
+                        {copiedId === msg.id ? (
+                          <Check className="w-3.5 h-3.5 text-emerald-400" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                      <button
+                        onClick={() => handleRegenerate(msgIdx)}
+                        disabled={loading}
+                        className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-blue-400 disabled:opacity-40 transition"
+                        title="Regenerate in current Study Mode"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                      </button>
+                      <div className="w-[1px] h-3 bg-slate-800 mx-0.5" />
+                      <button
+                        onClick={() => handleFeedback(msg.id, 1)}
+                        className={`p-1 rounded hover:bg-slate-800 transition ${
+                          msg.feedback === 1 ? 'text-emerald-400 font-bold' : 'text-slate-400'
+                        }`}
+                        title="Helpful answer"
+                      >
+                        <ThumbsUp className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        onClick={() => handleFeedback(msg.id, -1)}
+                        className={`p-1 rounded hover:bg-slate-800 transition ${
+                          msg.feedback === -1 ? 'text-red-400 font-bold' : 'text-slate-400'
+                        }`}
+                        title="Not helpful"
+                      >
+                        <ThumbsDown className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          ))}
+          {loading && !streamingActive && (
+            <div className="flex items-center gap-2 p-3 bg-slate-900 border border-slate-800 rounded-2xl w-fit text-xs text-slate-400">
+              <Sparkles className="w-4 h-4 text-blue-400 animate-spin" />
+              <span>Retrieving chunks & generating grounded answer...</span>
+            </div>
+          )}
+          <div ref={messagesEndRef} />
+        </div>
+
+        {/* Study Mode Preset Pills */}
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 shrink-0">
+          <span className="text-[10px] text-slate-500 font-medium uppercase tracking-wider pl-1 shrink-0">
+            Study Mode:
+          </span>
+          {STUDY_MODES.map((mode) => (
+            <button
+              key={mode.id}
+              type="button"
+              onClick={() => setStudyMode(mode.id)}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-medium shrink-0 transition ${
+                studyMode === mode.id
+                  ? 'bg-blue-600 text-white shadow-sm shadow-blue-600/30 font-semibold'
+                  : 'bg-slate-900/80 text-slate-400 hover:text-slate-200 border border-slate-800'
+              }`}
+              title={mode.desc}
+            >
+              {mode.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Attached PDF / Upload Status Banner (Offline Mode) */}
+        {aiMode === 'OFFLINE' && (scope || uploadingPdf || uploadNotice) && (
+          <div className="flex flex-wrap items-center gap-2 px-1 shrink-0">
+            {uploadingPdf && (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-blue-500/15 border border-blue-500/30 text-blue-300 rounded-lg text-[11px]">
+                <Loader2 className="w-3 h-3 animate-spin" />
+                <span>Indexing PDF pages with local Ollama...</span>
+              </span>
+            )}
+            {scope && !uploadingPdf && (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 rounded-lg text-[11px]">
+                <FileText className="w-3 h-3" />
+                <span>
+                  Asking from:{' '}
+                  <strong>
+                    {documents.find((d) => d.id === scope)?.fileName || 'Selected PDF'}
+                  </strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setScope('')}
+                  className="p-0.5 hover:bg-emerald-500/20 rounded text-emerald-200"
+                  title="Clear PDF filter (search all notes)"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            )}
+            {uploadNotice && (
+              <span
+                className={`text-[11px] px-2.5 py-1 rounded-lg border ${
+                  uploadNotice.type === 'error'
+                    ? 'bg-red-500/15 border-red-500/30 text-red-300'
+                    : 'bg-blue-500/10 border-blue-500/25 text-blue-300'
+                }`}
+              >
+                {uploadNotice.text}
+              </span>
+            )}
+          </div>
+        )}
+
+        {/* Input Bar */}
+        <form onSubmit={handleSend} className="flex gap-2 shrink-0 items-center">
+          {aiMode === 'OFFLINE' && (
+            <>
+              <input
+                ref={pdfInputRef}
+                type="file"
+                accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/*"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) handleChatPdfUpload(file);
+                }}
+              />
+              <button
+                type="button"
+                disabled={loading || uploadingPdf}
+                onClick={() => pdfInputRef.current?.click()}
+                className="p-3 bg-slate-900 hover:bg-slate-800 border border-slate-800 hover:border-blue-500/50 text-slate-300 hover:text-blue-400 disabled:opacity-50 rounded-xl transition shrink-0"
+                title="Upload PDF or handwritten note image (PNG/JPG)"
+              >
+                {uploadingPdf ? (
+                  <Loader2 className="w-4 h-4 animate-spin text-blue-400" />
+                ) : (
+                  <Paperclip className="w-4 h-4" />
+                )}
+              </button>
+            </>
+          )}
+          <input
+            type="text"
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            placeholder={
+              aiMode === 'ONLINE'
+                ? `Ask anything in Online ChatGPT mode (${STUDY_MODES.find((m) => m.id === studyMode)?.label})...`
+                : scope
+                ? `Ask about "${documents.find((d) => d.id === scope)?.fileName || 'attached PDF'}"...`
+                : `Attach a PDF or ask from your notes (${STUDY_MODES.find((m) => m.id === studyMode)?.label})...`
+            }
+            disabled={loading}
+            className={`flex-1 bg-slate-900 border rounded-xl px-4 py-3 text-xs text-white placeholder-slate-500 focus:outline-none transition ${
+              isOnline
+                ? 'border-violet-500/35 focus:border-violet-500'
+                : 'border-emerald-500/30 focus:border-emerald-500'
+            }`}
+          />
+          <button
+            type="button"
+            disabled={loading}
+            onClick={handleToggleVoice}
+            className={`p-3 rounded-xl border transition shrink-0 ${
+              listening
+                ? 'bg-red-600/20 border-red-500/60 text-red-400 animate-pulse'
+                : 'bg-slate-900 hover:bg-slate-800 border-slate-800 hover:border-purple-500/50 text-slate-300 hover:text-purple-400'
+            } disabled:opacity-50`}
+            title={listening ? 'Stop voice dictation' : 'Ask with voice (Microphone)'}
+          >
+            {listening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+          </button>
+          {loading ? (
+            <button
+              type="button"
+              onClick={handleStopGenerating}
+              className="px-5 py-3 bg-red-600 hover:bg-red-500 text-white rounded-xl text-xs font-semibold flex items-center gap-2 transition shadow-lg shadow-red-600/20"
+              title="Stop generating"
+            >
+              <Square className="w-3.5 h-3.5 fill-current" />
+              <span>Stop</span>
+            </button>
+          ) : (
+            <button
+              type="submit"
+              disabled={!input.trim()}
+              className={`px-5 py-3 disabled:opacity-50 text-white rounded-xl text-xs font-semibold flex items-center gap-2 transition shadow-lg ${
+                isOnline
+                  ? 'bg-violet-600 hover:bg-violet-500 shadow-violet-600/20'
+                  : 'bg-emerald-600 hover:bg-emerald-500 shadow-emerald-600/20'
+              }`}
+            >
+              <Send className="w-3.5 h-3.5" />
+              <span>Ask</span>
+            </button>
+          )}
+        </form>
+      </div>
+
+      <QuizModal
+        isOpen={quizOpen}
+        onClose={() => setQuizOpen(false)}
+        documents={documents}
+        activeThreadId={activeThreadId}
+        scope={scope}
+        aiMode={aiMode}
+        onlineBaseUrl={onlineBaseUrl}
+        onlineModel={onlineModel}
+        onlineApiKey={onlineApiKey}
+      />
+    </div>
+  );
+}

@@ -1,0 +1,443 @@
+package com.secondbrain.generation;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.secondbrain.dto.CitationDto;
+import com.secondbrain.dto.QueryRequest;
+import com.secondbrain.dto.QueryResponse;
+import com.secondbrain.model.QueryLog;
+import com.secondbrain.repository.QueryLogRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.ai.document.Document;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+
+import java.io.IOException;
+import java.util.*;
+import java.util.concurrent.CompletableFuture;
+
+@Service
+public class GroundedGenerationService {
+    private static final Logger logger = LoggerFactory.getLogger(GroundedGenerationService.class);
+
+    private static final String REFUSAL_MESSAGE =
+            "I cannot find sufficient evidence in your uploaded study notes to answer this question. Please upload relevant notes or refine your query.";
+
+    private final ChatModel chatModel;
+    private final QueryLogRepository queryLogRepository;
+    private final OnlineAiService onlineAiService;
+    private final ObjectMapper objectMapper;
+
+    @Value("${app.rag.similarity-threshold:0.40}")
+    private double similarityThreshold;
+
+    private static final String GROUNDED_SYSTEM_PROMPT = """
+    You are an offline, strictly grounded document assistant.
+    Your task is to answer the user's question relying STRICTLY and EXCLUSIVELY on the provided Uploaded Document Excerpts below (which may be lecture notes, offer letters, resumes, reports, or any PDF).
+
+    STRICT GROUNDING RULES:
+    1. Answer ONLY using facts stated in the provided excerpts. Do NOT use outside knowledge or fabricate facts.
+    2. Understand minor spelling mistakes or typos in the user's question (for example, "later" for "letter") and match them to the document content.
+    3. If the provided excerpts contain relevant facts, names, dates, roles, or summaries that answer or partially answer the question, you MUST provide that answer clearly and cite [File: XYZ.pdf, Page N].
+    4. ONLY if the provided excerpts are completely unrelated or contain no relevant information at all, state clearly:
+       "The provided study notes do not contain sufficient information to answer this question."
+    5. Use Conversation History ONLY to understand what the user is referring to (e.g. "point 2" or "that company"), never as a substitute for facts in the excerpts.
+    6. Keep your tone concise, precise, and helpful.
+    """;
+
+    private static final String ONLINE_SYSTEM_PROMPT = """
+    You are an intelligent, helpful ChatGPT-style AI assistant.
+    Online mode operates independently from offline PDF notes—answer any question using your general knowledge and any live Web Search snippets provided.
+
+    HELPFUL GUIDELINES:
+    1. If Live Web Search snippets are provided, incorporate accurate up-to-date details from them.
+    2. Answer clearly, accurately, and thoroughly using your general knowledge.
+    3. Format responses cleanly with Markdown headings, bullet points, and code blocks when helpful.
+    """;
+
+    public GroundedGenerationService(ChatModel chatModel,
+                                     QueryLogRepository queryLogRepository,
+                                     OnlineAiService onlineAiService) {
+        this.chatModel = chatModel;
+        this.queryLogRepository = queryLogRepository;
+        this.onlineAiService = onlineAiService;
+        this.objectMapper = new ObjectMapper();
+    }
+
+    private record PreparedPrompt(
+            String fullPrompt,
+            List<CitationDto> citations,
+            double topScore,
+            String effectiveMode
+    ) {}
+
+    private PreparedPrompt preparePrompt(String query, List<Document> chunks, List<QueryLog> recentTurns, String studyMode) {
+        String effectiveMode = (studyMode != null && !studyMode.isBlank()) ? studyMode.toUpperCase() : "STANDARD";
+        StringBuilder contextBuilder = new StringBuilder();
+        List<CitationDto> citations = new ArrayList<>();
+        double topScore = 0.0;
+
+        for (int i = 0; i < chunks.size(); i++) {
+            Document doc = chunks.get(i);
+            Map<String, Object> meta = doc.getMetadata();
+
+            String docId = (String) meta.getOrDefault("docId", "");
+            String fileName = (String) meta.getOrDefault("fileName", "Unknown");
+            int pageNum = meta.containsKey("pageNumber") ? ((Number) meta.get("pageNumber")).intValue() : 1;
+            Double score = doc.getScore();
+            double roundedScore = score != null ? Math.round(score * 1000.0) / 1000.0 : 0.85;
+
+            if (i == 0) {
+                topScore = roundedScore;
+            }
+
+            String text = doc.getText();
+            String snippet = text.length() > 260 ? text.substring(0, 260) + "..." : text;
+
+            contextBuilder.append(String.format("--- [Source %d | File: %s | Page: %d] ---\n%s\n\n",
+                    i + 1, fileName, pageNum, text));
+
+            citations.add(new CitationDto(docId, fileName, pageNum, roundedScore, snippet));
+        }
+
+        StringBuilder historyBuilder = new StringBuilder();
+        if (recentTurns != null && !recentTurns.isEmpty()) {
+            historyBuilder.append("CONVERSATION HISTORY (Recent turns in this chat):\n");
+            for (QueryLog turn : recentTurns) {
+                String qText = turn.getQueryText() != null ? turn.getQueryText().trim() : "";
+                String aText = turn.getResponseText() != null ? turn.getResponseText().trim() : "";
+                if (aText.length() > 350) {
+                    aText = aText.substring(0, 350) + "...";
+                }
+                historyBuilder.append("Student: ").append(qText).append("\n");
+                historyBuilder.append("Assistant: ").append(aText).append("\n\n");
+            }
+        }
+
+        String modeInstruction = switch (effectiveMode) {
+            case "SUMMARY" -> "FORMAT INSTRUCTION: Provide a concise executive summary formatted strictly with bullet points, capturing the core concepts and findings from the excerpts.";
+            case "EXAM" -> "FORMAT INSTRUCTION: Format your response as a high-yield exam preparation guide: 1) Key Answer Takeaways, 2) Important Definitions/Formulas, 3) Potential Exam Distinctions/Traps.";
+            case "DEFINITIONS" -> "FORMAT INSTRUCTION: Extract and list all key terminology, definitions, and formulas verbatim from the excerpts in a clean study glossary format.";
+            default -> "FORMAT INSTRUCTION: Provide a well-rounded academic explanation citing specific facts and concepts.";
+        };
+
+        String fullPrompt = String.format("%s\n\n%s\n\n%sSTUDY NOTES EXCERPTS:\n%s\nSTUDENT QUESTION:\n%s\n\nGROUNDED ANSWER:",
+                GROUNDED_SYSTEM_PROMPT, modeInstruction, historyBuilder.toString(), contextBuilder.toString(), query);
+
+        return new PreparedPrompt(fullPrompt, citations, topScore, effectiveMode);
+    }
+
+    private PreparedPrompt prepareOnlinePrompt(String query, List<Document> chunks, List<QueryLog> recentTurns, String studyMode, String webContext) {
+        PreparedPrompt base = preparePrompt(query, chunks != null ? chunks : Collections.emptyList(), recentTurns, studyMode);
+
+        StringBuilder historyBuilder = new StringBuilder();
+        if (recentTurns != null && !recentTurns.isEmpty()) {
+            historyBuilder.append("CONVERSATION HISTORY:\n");
+            for (QueryLog turn : recentTurns) {
+                String qText = turn.getQueryText() != null ? turn.getQueryText().trim() : "";
+                String aText = turn.getResponseText() != null ? turn.getResponseText().trim() : "";
+                if (aText.length() > 350) aText = aText.substring(0, 350) + "...";
+                historyBuilder.append("User: ").append(qText).append("\nAssistant: ").append(aText).append("\n\n");
+            }
+        }
+
+        StringBuilder notesBuilder = new StringBuilder();
+        if (chunks != null && !chunks.isEmpty()) {
+            notesBuilder.append("UPLOADED STUDY NOTES EXCERPTS:\n");
+            for (int i = 0; i < chunks.size(); i++) {
+                Document doc = chunks.get(i);
+                Map<String, Object> meta = doc.getMetadata();
+                notesBuilder.append(String.format("--- [Source %d | File: %s | Page: %s] ---\n%s\n\n",
+                        i + 1, meta.getOrDefault("fileName", "Unknown"), meta.getOrDefault("pageNumber", 1), doc.getText()));
+            }
+        }
+
+        String webSection = (webContext != null && !webContext.isBlank())
+                ? "LIVE WEB SEARCH CONTEXT:\n" + webContext + "\n\n"
+                : "";
+
+        String modeInstruction = switch (base.effectiveMode()) {
+            case "SUMMARY" -> "FORMAT: Concise bulleted executive summary.";
+            case "EXAM" -> "FORMAT: High-yield exam prep guide (Key Takeaways, Definitions/Formulas, Common Traps).";
+            case "DEFINITIONS" -> "FORMAT: Clean glossary of key terms, definitions, and formulas.";
+            default -> "FORMAT: Clear, well-structured Markdown response.";
+        };
+
+        String userPrompt = String.format("%s\n\n%s%s%sUSER QUESTION:\n%s",
+                modeInstruction, historyBuilder.toString(), notesBuilder.toString(), webSection, query);
+
+        return new PreparedPrompt(ONLINE_SYSTEM_PROMPT + "\n\n" + userPrompt, base.citations(), base.topScore(), base.effectiveMode());
+    }
+
+    public QueryResponse generateAnswer(Long userId, String query, String docFilter, List<Document> chunks, double retrievalMs) {
+        return generateAnswer(userId, null, query, docFilter, chunks, null, retrievalMs, "STANDARD");
+    }
+
+    public QueryResponse generateAnswer(Long userId, String query, String docFilter, List<Document> chunks, double retrievalMs, String studyMode) {
+        return generateAnswer(userId, null, query, docFilter, chunks, null, retrievalMs, studyMode);
+    }
+
+    public QueryResponse generateAnswer(Long userId, String threadId, String query, String docFilter, List<Document> chunks, double retrievalMs, String studyMode) {
+        return generateAnswer(userId, threadId, query, docFilter, chunks, null, retrievalMs, studyMode);
+    }
+
+    public QueryResponse generateAnswer(Long userId, String threadId, String query, String docFilter,
+                                      List<Document> chunks, List<QueryLog> recentTurns, double retrievalMs, String studyMode) {
+        String queryId = UUID.randomUUID().toString();
+        String effectiveMode = (studyMode != null && !studyMode.isBlank()) ? studyMode.toUpperCase() : "STANDARD";
+
+        if (chunks == null || chunks.isEmpty()) {
+            logQuery(queryId, userId, threadId, docFilter, query, REFUSAL_MESSAGE, Collections.emptyList(), retrievalMs, 0.0, true, 0.0, effectiveMode);
+            return new QueryResponse(queryId, REFUSAL_MESSAGE, Collections.emptyList(), retrievalMs, 0.0, true, 0.0, effectiveMode);
+        }
+
+        PreparedPrompt prepared = preparePrompt(query, chunks, recentTurns, studyMode);
+
+        long tStart = System.currentTimeMillis();
+        String answer;
+        try {
+            answer = chatModel.call(new Prompt(prepared.fullPrompt())).getResult().getOutput().getText().trim();
+        } catch (Exception e) {
+            logger.error("Error during LLM inference: {}", e.getMessage());
+            answer = "Error communicating with local Ollama LLM. Ensure Ollama is running (`ollama serve`). Details: " + e.getMessage();
+        }
+        long tEnd = System.currentTimeMillis();
+        double genMs = (double) (tEnd - tStart);
+
+        boolean isRefused = isRefusalAnswer(answer);
+
+        logQuery(queryId, userId, threadId, docFilter, query, answer, prepared.citations(), retrievalMs, genMs, isRefused, prepared.topScore(), prepared.effectiveMode());
+
+        return new QueryResponse(queryId, answer, prepared.citations(), retrievalMs, genMs, isRefused, prepared.topScore(), prepared.effectiveMode());
+    }
+
+    public SseEmitter streamAnswer(Long userId, String threadId, String threadTitle, String query, String docFilter,
+                                  List<Document> chunks, List<QueryLog> recentTurns, double retrievalMs, String studyMode) {
+        return streamAnswer(userId, threadId, threadTitle, query, docFilter, chunks, recentTurns, retrievalMs, studyMode, null);
+    }
+
+    public SseEmitter streamAnswer(Long userId, String threadId, String threadTitle, String query, String docFilter,
+                                  List<Document> chunks, List<QueryLog> recentTurns, double retrievalMs, String studyMode,
+                                  QueryRequest request) {
+        SseEmitter emitter = new SseEmitter(180_000L);
+        String queryId = UUID.randomUUID().toString();
+        String effectiveMode = (studyMode != null && !studyMode.isBlank()) ? studyMode.toUpperCase() : "STANDARD";
+        boolean isOnline = request != null && "ONLINE".equalsIgnoreCase(request.getMode());
+
+        if (!isOnline && (chunks == null || chunks.isEmpty())) {
+            logQuery(queryId, userId, threadId, docFilter, query, REFUSAL_MESSAGE, Collections.emptyList(), retrievalMs, 0.0, true, 0.0, effectiveMode);
+            try {
+                sendSseEvent(emitter, "meta", Map.of(
+                        "queryId", queryId,
+                        "threadId", threadId,
+                        "threadTitle", threadTitle,
+                        "citations", Collections.emptyList(),
+                        "retrievalMs", retrievalMs,
+                        "topSimilarityScore", 0.0,
+                        "studyMode", effectiveMode
+                ));
+                sendSseEvent(emitter, "token", Map.of("text", REFUSAL_MESSAGE));
+                sendSseEvent(emitter, "done", Map.of(
+                        "queryId", queryId,
+                        "threadId", threadId,
+                        "threadTitle", threadTitle,
+                        "retrievalMs", retrievalMs,
+                        "generationMs", 0.0,
+                        "totalLatencyMs", retrievalMs,
+                        "refused", true,
+                        "topSimilarityScore", 0.0,
+                        "studyMode", effectiveMode
+                ));
+                emitter.complete();
+            } catch (Exception e) {
+                emitter.completeWithError(e);
+            }
+            return emitter;
+        }
+
+        if (isOnline) {
+            boolean useWeb = request.getUseWebSearch() == null || Boolean.TRUE.equals(request.getUseWebSearch());
+            String webContext = useWeb ? onlineAiService.fetchWebContext(query) : "";
+            PreparedPrompt onlinePrepared = prepareOnlinePrompt(query, chunks, recentTurns, studyMode, webContext);
+
+            try {
+                sendSseEvent(emitter, "meta", Map.of(
+                        "queryId", queryId,
+                        "threadId", threadId,
+                        "threadTitle", threadTitle,
+                        "citations", onlinePrepared.citations(),
+                        "retrievalMs", retrievalMs,
+                        "topSimilarityScore", onlinePrepared.topScore(),
+                        "studyMode", onlinePrepared.effectiveMode(),
+                        "mode", "ONLINE"
+                ));
+            } catch (Exception e) {
+                emitter.completeWithError(e);
+                return emitter;
+            }
+
+            // If user/config provided an OpenAI-compatible API key, stream from cloud API; otherwise stream via local Ollama with web + general knowledge
+            if (onlineAiService.hasApiKey(request.getOnlineApiKey())) {
+                long tStart = System.currentTimeMillis();
+                CompletableFuture.runAsync(() -> {
+                    try {
+                        String userOnlyPrompt = onlinePrepared.fullPrompt().substring(ONLINE_SYSTEM_PROMPT.length()).trim();
+                        String finalAnswer = onlineAiService.streamOpenAiCompatible(
+                                ONLINE_SYSTEM_PROMPT,
+                                userOnlyPrompt,
+                                request.getOnlineBaseUrl(),
+                                request.getOnlineModel(),
+                                request.getOnlineApiKey(),
+                                token -> {
+                                    try {
+                                        sendSseEvent(emitter, "token", Map.of("text", token));
+                                    } catch (IOException ignored) {}
+                                }
+                        );
+                        double genMs = (double) (System.currentTimeMillis() - tStart);
+                        double totalMs = Math.round((retrievalMs + genMs) * 10.0) / 10.0;
+                        logQuery(queryId, userId, threadId, docFilter, query, finalAnswer, onlinePrepared.citations(), retrievalMs, genMs, false, onlinePrepared.topScore(), onlinePrepared.effectiveMode());
+                        sendSseEvent(emitter, "done", Map.of(
+                                "queryId", queryId,
+                                "threadId", threadId,
+                                "threadTitle", threadTitle,
+                                "retrievalMs", retrievalMs,
+                                "generationMs", genMs,
+                                "totalLatencyMs", totalMs,
+                                "refused", false,
+                                "topSimilarityScore", onlinePrepared.topScore(),
+                                "studyMode", onlinePrepared.effectiveMode()
+                        ));
+                        emitter.complete();
+                    } catch (Exception ex) {
+                        logger.error("Online API streaming failed: {}", ex.getMessage());
+                        try {
+                            sendSseEvent(emitter, "error", Map.of("message", ex.getMessage()));
+                        } catch (Exception ignored) {}
+                        emitter.complete();
+                    }
+                });
+                return emitter;
+            }
+
+            // Free Online Mode: stream via local Ollama (qwen2.5:3b) with live web + general knowledge
+            streamWithOllama(emitter, queryId, userId, threadId, threadTitle, docFilter, query, onlinePrepared, retrievalMs, false);
+            return emitter;
+        }
+
+        PreparedPrompt prepared = preparePrompt(query, chunks, recentTurns, studyMode);
+
+        try {
+            sendSseEvent(emitter, "meta", Map.of(
+                    "queryId", queryId,
+                    "threadId", threadId,
+                    "threadTitle", threadTitle,
+                    "citations", prepared.citations(),
+                    "retrievalMs", retrievalMs,
+                    "topSimilarityScore", prepared.topScore(),
+                    "studyMode", prepared.effectiveMode(),
+                    "mode", "OFFLINE"
+            ));
+        } catch (Exception e) {
+            emitter.completeWithError(e);
+            return emitter;
+        }
+
+        streamWithOllama(emitter, queryId, userId, threadId, threadTitle, docFilter, query, prepared, retrievalMs, true);
+        return emitter;
+    }
+
+    private void streamWithOllama(SseEmitter emitter, String queryId, Long userId, String threadId, String threadTitle,
+                                  String docFilter, String query, PreparedPrompt prepared, double retrievalMs, boolean checkRefusal) {
+
+        long tStart = System.currentTimeMillis();
+        StringBuilder fullAnswer = new StringBuilder();
+
+        chatModel.stream(new Prompt(prepared.fullPrompt())).subscribe(
+                chatResponse -> {
+                    try {
+                        if (chatResponse != null && chatResponse.getResult() != null
+                                && chatResponse.getResult().getOutput() != null) {
+                            String token = chatResponse.getResult().getOutput().getText();
+                            if (token != null && !token.isEmpty()) {
+                                fullAnswer.append(token);
+                                sendSseEvent(emitter, "token", Map.of("text", token));
+                            }
+                        }
+                    } catch (IOException ioEx) {
+                        logger.debug("SSE client disconnected during streaming: {}", ioEx.getMessage());
+                        emitter.complete();
+                    } catch (Exception ex) {
+                        logger.warn("Error emitting SSE token: {}", ex.getMessage());
+                    }
+                },
+                error -> {
+                    logger.error("Error during streaming LLM inference: {}", error.getMessage());
+                    String errMsg = "Error communicating with local Ollama LLM: " + error.getMessage();
+                    String partial = fullAnswer.toString().trim();
+                    String finalText = partial.isEmpty() ? errMsg : partial + "\n\n" + errMsg;
+                    double genMs = (double) (System.currentTimeMillis() - tStart);
+                    logQuery(queryId, userId, threadId, docFilter, query, finalText, prepared.citations(), retrievalMs, genMs, false, prepared.topScore(), prepared.effectiveMode());
+                    try {
+                        sendSseEvent(emitter, "error", Map.of("message", errMsg));
+                    } catch (Exception ignored) {}
+                    emitter.complete();
+                },
+                () -> {
+                    double genMs = (double) (System.currentTimeMillis() - tStart);
+                    double totalMs = Math.round((retrievalMs + genMs) * 10.0) / 10.0;
+                    String finalAnswer = fullAnswer.toString().trim();
+                    if (finalAnswer.isEmpty()) {
+                        finalAnswer = REFUSAL_MESSAGE;
+                    }
+                    boolean isRefused = checkRefusal && isRefusalAnswer(finalAnswer);
+                    logQuery(queryId, userId, threadId, docFilter, query, finalAnswer, prepared.citations(), retrievalMs, genMs, isRefused, prepared.topScore(), prepared.effectiveMode());
+
+                    try {
+                        sendSseEvent(emitter, "done", Map.of(
+                                "queryId", queryId,
+                                "threadId", threadId,
+                                "threadTitle", threadTitle,
+                                "retrievalMs", retrievalMs,
+                                "generationMs", genMs,
+                                "totalLatencyMs", totalMs,
+                                "refused", isRefused,
+                                "topSimilarityScore", prepared.topScore(),
+                                "studyMode", prepared.effectiveMode()
+                        ));
+                    } catch (Exception ignored) {}
+                    emitter.complete();
+                }
+        );
+    }
+
+    private void sendSseEvent(SseEmitter emitter, String eventName, Object payload) throws IOException {
+        emitter.send(SseEmitter.event()
+                .name(eventName)
+                .data(objectMapper.writeValueAsString(payload)));
+    }
+
+    private boolean isRefusalAnswer(String answer) {
+        if (answer == null) return true;
+        String lower = answer.toLowerCase();
+        return lower.contains("do not contain sufficient information")
+                || lower.contains("cannot find sufficient evidence");
+    }
+
+    private void logQuery(String queryId, Long userId, String threadId, String docFilter, String query, String answer, List<CitationDto> citations, double retMs, double genMs, boolean refused, double topScore, String studyMode) {
+        String citationsJson = "[]";
+        try {
+            citationsJson = objectMapper.writeValueAsString(citations);
+        } catch (JsonProcessingException e) {
+            logger.warn("Failed to serialize citations: {}", e.getMessage());
+        }
+
+        QueryLog log = new QueryLog(queryId, userId, docFilter, query, answer, citationsJson, retMs, genMs, refused, topScore, studyMode);
+        log.setThreadId(threadId);
+        queryLogRepository.save(log);
+    }
+}
