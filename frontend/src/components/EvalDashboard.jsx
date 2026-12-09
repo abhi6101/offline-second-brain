@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import api from '../services/api';
+import Toast from './Toast';
 import {
   Target,
   Activity,
@@ -28,6 +29,7 @@ export default function EvalDashboard() {
   const [history, setHistory] = useState([]);
   const [goldenPairs, setGoldenPairs] = useState([]);
   const [documents, setDocuments] = useState([]);
+  const [toast, setToast] = useState(null);
 
   // Benchmark Tuners
   const [topK, setTopK] = useState(5);
@@ -95,7 +97,11 @@ export default function EvalDashboard() {
       setEvalReport(res.data.report);
       loadGoldenPairs();
     } catch (err) {
-      alert('Evaluation failed. Ensure notes are uploaded.');
+      setToast({
+        type: 'error',
+        title: 'Evaluation failed',
+        text: err.response?.data?.message || 'Ensure notes are uploaded before running benchmark.',
+      });
     } finally {
       setEvalLoading(false);
     }
@@ -104,11 +110,19 @@ export default function EvalDashboard() {
   const handleSeedSamples = async () => {
     try {
       const res = await api.post('/eval/seed-samples');
-      alert(`Auto-seeded ${res.data.pairsSeeded} golden test questions from your uploaded notes!`);
+      setToast({
+        type: 'success',
+        title: 'Sample questions seeded',
+        text: `Auto-seeded ${res.data.pairsSeeded} golden test questions from your uploaded notes.`,
+      });
       loadGoldenPairs();
       handleRunBenchmark();
     } catch (err) {
-      alert('Could not seed sample pairs.');
+      setToast({
+        type: 'error',
+        title: 'Seed failed',
+        text: err.response?.data?.message || 'Could not seed sample pairs.',
+      });
     }
   };
 
@@ -128,8 +142,17 @@ export default function EvalDashboard() {
       setNewAnswer('');
       setShowPairForm(false);
       loadGoldenPairs();
+      setToast({
+        type: 'success',
+        title: 'Question added',
+        text: 'Golden test question added to your benchmark set.',
+      });
     } catch (err) {
-      alert('Failed to add golden test question.');
+      setToast({
+        type: 'error',
+        title: 'Failed to add question',
+        text: err.response?.data?.message || 'Failed to add golden test question.',
+      });
     } finally {
       setFormSubmitting(false);
     }
@@ -140,7 +163,11 @@ export default function EvalDashboard() {
       await api.delete(`/eval/pairs/${pairId}`);
       setGoldenPairs((prev) => prev.filter((p) => p.id !== pairId));
     } catch (err) {
-      alert('Failed to delete golden test pair.');
+      setToast({
+        type: 'error',
+        title: 'Delete failed',
+        text: err.response?.data?.message || 'Failed to delete golden test pair.',
+      });
     }
   };
 
@@ -497,6 +524,8 @@ export default function EvalDashboard() {
           </table>
         </div>
       </div>
+
+      <Toast toast={toast} onDismiss={() => setToast(null)} />
     </div>
   );
 }

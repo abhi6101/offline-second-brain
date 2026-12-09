@@ -121,4 +121,70 @@ public class OfflineOcrService {
             return "";
         }
     }
+
+    public String transcribeImageOnline(byte[] imageBytes,
+                                        String mimeType,
+                                        String baseUrl,
+                                        String model,
+                                        String apiKey) {
+        if (imageBytes == null || imageBytes.length == 0 || apiKey == null || apiKey.isBlank()) {
+            return "";
+        }
+
+        try {
+            String effectiveBaseUrl = (baseUrl == null || baseUrl.isBlank())
+                    ? "https://generativelanguage.googleapis.com/v1beta/openai"
+                    : baseUrl.trim().replaceAll("/+$", "");
+            String effectiveModel = (model == null || model.isBlank())
+                    ? "gemini-3.5-flash-lite"
+                    : model.trim();
+            String effectiveMime = (mimeType == null || mimeType.isBlank()) ? "image/png" : mimeType;
+
+            String base64Image = Base64.getEncoder().encodeToString(imageBytes);
+            String dataUrl = "data:" + effectiveMime + ";base64," + base64Image;
+
+            Map<String, Object> textPart = Map.of(
+                    "type", "text",
+                    "text", "Transcribe ALL handwritten and printed text from this study note page accurately. " +
+                            "Preserve headings, bullet points, definitions, and math formulas cleanly. " +
+                            "Output only the transcribed text with no extra commentary."
+            );
+            Map<String, Object> imagePart = Map.of(
+                    "type", "image_url",
+                    "image_url", Map.of("url", dataUrl)
+            );
+
+            Map<String, Object> payload = Map.of(
+                    "model", effectiveModel,
+                    "messages", List.of(Map.of(
+                            "role", "user",
+                            "content", List.of(textPart, imagePart)
+                    )),
+                    "temperature", 0.1,
+                    "max_tokens", 2048
+            );
+
+            String jsonBody = objectMapper.writeValueAsString(payload);
+
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(effectiveBaseUrl + "/chat/completions"))
+                    .timeout(Duration.ofSeconds(45))
+                    .header("Content-Type", "application/json")
+                    .header("Authorization", "Bearer " + apiKey.trim())
+                    .POST(HttpRequest.BodyPublishers.ofString(jsonBody))
+                    .build();
+
+            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                logger.warn("Online Vision OCR returned HTTP {}: {}", response.statusCode(), response.body());
+                return "";
+            }
+
+            JsonNode root = objectMapper.readTree(response.body());
+            return root.path("choices").path(0).path("message").path("content").asText("").trim();
+        } catch (Exception e) {
+            logger.warn("Online Vision OCR failed ({}), falling back if available: {}", e.getClass().getSimpleName(), e.getMessage());
+            return "";
+        }
+    }
 }

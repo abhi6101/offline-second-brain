@@ -6,6 +6,8 @@ public class CitationDto {
     private int pageNumber;
     private double score;
     private String snippet;
+    private String sourceType = "PDF";
+    private String threadId;
 
     public CitationDto() {}
     public CitationDto(String docId, String fileName, int pageNumber, double score, String snippet) {
@@ -30,4 +32,10 @@ public class CitationDto {
 
     public String getSnippet() { return snippet; }
     public void setSnippet(String snippet) { this.snippet = snippet; }
+
+    public String getSourceType() { return sourceType; }
+    public void setSourceType(String sourceType) { this.sourceType = sourceType; }
+
+    public String getThreadId() { return threadId; }
+    public void setThreadId(String threadId) { this.threadId = threadId; }
 }

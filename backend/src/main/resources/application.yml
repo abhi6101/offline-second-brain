@@ -69,3 +69,4 @@ app:
     base-url: ${ONLINE_BASE_URL:https://generativelanguage.googleapis.com/v1beta/openai}
     model: ${ONLINE_MODEL:gemini-3.5-flash-lite}
     api-key: ${ONLINE_API_KEY:}
+12

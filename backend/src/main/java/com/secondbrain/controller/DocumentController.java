@@ -46,13 +46,18 @@ public class DocumentController {
     @PostMapping("/upload")
     public ResponseEntity<?> uploadDocument(@RequestParam("file") MultipartFile file,
                                             @RequestParam(value = "forceReindex", defaultValue = "false") boolean forceReindex,
+                                            @RequestParam(value = "ocrMode", defaultValue = "AUTO") String ocrMode,
+                                            @RequestParam(value = "onlineBaseUrl", required = false) String onlineBaseUrl,
+                                            @RequestParam(value = "onlineModel", required = false) String onlineModel,
+                                            @RequestParam(value = "onlineApiKey", required = false) String onlineApiKey,
                                             @AuthenticationPrincipal UserPrincipal userPrincipal) {
         if (file.isEmpty()) {
             return ResponseEntity.badRequest().body(Map.of("message", "File cannot be empty."));
         }
 
         try {
-            DocumentDto dto = pdfIngestionService.ingestPdf(file, userPrincipal.getId(), forceReindex);
+            DocumentDto dto = pdfIngestionService.ingestPdf(
+                    file, userPrincipal.getId(), forceReindex, ocrMode, onlineBaseUrl, onlineModel, onlineApiKey);
             return ResponseEntity.ok(Map.of("status", "ok", "document", dto));
         } catch (DuplicateDocumentException e) {
             return ResponseEntity.status(409).body(Map.of(

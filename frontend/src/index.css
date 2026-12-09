@@ -238,3 +238,66 @@ html.light .prose-invert pre {
 html.light .prose-invert a {
   color: #2563eb !important;
 }
+
+/* ============================================================================
+   Upload & Ingestion Animations (Dark & Light Mode Compatible)
+   ============================================================================ */
+@keyframes stripeMove {
+  0% {
+    background-position: 0 0;
+  }
+  100% {
+    background-position: 40px 0;
+  }
+}
+
+.animate-stripes {
+  background-image: linear-gradient(
+    45deg,
+    rgba(255, 255, 255, 0.22) 25%,
+    transparent 25%,
+    transparent 50%,
+    rgba(255, 255, 255, 0.22) 50%,
+    rgba(255, 255, 255, 0.22) 75%,
+    transparent 75%,
+    transparent
+  );
+  background-size: 40px 40px;
+  animation: stripeMove 1s linear infinite;
+}
+
+@keyframes shimmerSlide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(200%);
+  }
+}
+
+.animate-shimmer {
+  animation: shimmerSlide 1.8s ease-in-out infinite;
+}
+
+@keyframes vaultEntry {
+  0% {
+    opacity: 0;
+    transform: translateY(-6px);
+    background-color: rgba(16, 185, 129, 0.22);
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(0);
+    background-color: rgba(16, 185, 129, 0.16);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+    background-color: transparent;
+  }
+}
+
+.animate-vault-entry {
+  animation: vaultEntry 2.6s ease-out forwards;
+}
+

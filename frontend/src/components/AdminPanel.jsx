@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import api from '../services/api';
+import ConfirmModal from './ConfirmModal';
 import {
   ShieldCheck,
   Users,
@@ -30,6 +31,8 @@ export default function AdminPanel() {
   const [health, setHealth] = useState(null);
   const [loading, setLoading] = useState(true);
   const [alertMsg, setAlertMsg] = useState(null);
+  const [confirmAction, setConfirmAction] = useState(null); // { type: 'role' | 'delete', userId, username, newRole? }
+  const [actionLoading, setActionLoading] = useState(false);
 
   useEffect(() => {
     loadAdminData();
@@ -69,42 +72,45 @@ export default function AdminPanel() {
     }
   };
 
-  const handleToggleRole = async (userId, currentRole) => {
+  const handleToggleRole = (userId, currentRole) => {
     setAlertMsg(null);
     const newRole = currentRole === 'ROLE_ADMIN' ? 'ROLE_USER' : 'ROLE_ADMIN';
-    if (!window.confirm(`Change role of user to ${newRole}?`)) return;
-
-    try {
-      await api.put(`/admin/users/${userId}/role`, { role: newRole });
-      setAlertMsg({ type: 'success', text: `User role changed to ${newRole}.` });
-      loadAdminData();
-    } catch (err) {
-      setAlertMsg({
-        type: 'error',
-        text: err.response?.data?.message || 'Lockout Guard: Failed to modify admin role.',
-      });
-    }
+    setConfirmAction({ type: 'role', userId, newRole });
   };
 
-  const handleDeleteUser = async (userId, username) => {
+  const handleDeleteUser = (userId, username) => {
     setAlertMsg(null);
-    if (
-      !window.confirm(
-        `Are you sure you want to permanently delete user "${username}"?\nThis will CASCADE DELETE all their documents, PDF files, vector embeddings, query history, and evaluation records!`
-      )
-    ) {
-      return;
-    }
+    setConfirmAction({ type: 'delete', userId, username });
+  };
 
+  const executeConfirmedAction = async () => {
+    if (!confirmAction || actionLoading) return;
+    setActionLoading(true);
     try {
-      await api.delete(`/admin/users/${userId}`);
-      setAlertMsg({ type: 'success', text: `User "${username}" and all associated data were deleted.` });
+      if (confirmAction.type === 'role') {
+        await api.put(`/admin/users/${confirmAction.userId}/role`, { role: confirmAction.newRole });
+        setAlertMsg({ type: 'success', text: `User role changed to ${confirmAction.newRole}.` });
+      } else if (confirmAction.type === 'delete') {
+        await api.delete(`/admin/users/${confirmAction.userId}`);
+        setAlertMsg({
+          type: 'success',
+          text: `User "${confirmAction.username}" and all associated data were deleted.`,
+        });
+      }
+      setConfirmAction(null);
       loadAdminData();
     } catch (err) {
+      const fallback =
+        confirmAction.type === 'role'
+          ? 'Lockout Guard: Failed to modify admin role.'
+          : 'Lockout Guard: Failed to delete user.';
       setAlertMsg({
         type: 'error',
-        text: err.response?.data?.message || 'Lockout Guard: Failed to delete user.',
+        text: err.response?.data?.message || fallback,
       });
+      setConfirmAction(null);
+    } finally {
+      setActionLoading(false);
     }
   };
 
@@ -386,6 +392,26 @@ export default function AdminPanel() {
           </table>
         </div>
       </div>
+
+      <ConfirmModal
+        isOpen={!!confirmAction}
+        title={confirmAction?.type === 'delete' ? 'Permanently Delete User?' : 'Change User Role?'}
+        itemName={
+          confirmAction?.type === 'delete' ? confirmAction.username : confirmAction?.newRole
+        }
+        description={
+          confirmAction?.type === 'delete'
+            ? 'This will CASCADE DELETE all their documents, PDF files, vector embeddings, query history, and evaluation records.'
+            : `Are you sure you want to change this user's role to ${confirmAction?.newRole}?`
+        }
+        confirmLabel={confirmAction?.type === 'delete' ? 'Delete User' : 'Confirm Role Change'}
+        variant={confirmAction?.type === 'delete' ? 'danger' : 'warning'}
+        loading={actionLoading}
+        onConfirm={executeConfirmedAction}
+        onCancel={() => {
+          if (!actionLoading) setConfirmAction(null);
+        }}
+      />
     </div>
   );
 }

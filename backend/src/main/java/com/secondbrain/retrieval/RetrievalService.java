@@ -107,6 +107,7 @@ public class RetrievalService {
         record FusedDoc(Document doc, double score) {}
         List<FusedDoc> fused = new ArrayList<>();
 
+        boolean hasDocFilter = docFilter != null && !docFilter.isBlank();
         for (Map.Entry<String, Document> entry : docById.entrySet()) {
             String id = entry.getKey();
             double vScore = vecScores.getOrDefault(id, 0.0);
@@ -120,6 +121,13 @@ public class RetrievalService {
             } else {
                 // Strong exact keyword/acronym match rescued even if embeddings scored low
                 hybridScore = kScore >= 0.45 ? kScore * 0.85 : keywordWeight * kScore;
+            }
+
+            // When searching across all notes + chats, give PDF chunks a slight priority boost over CHAT chunks
+            Map<String, Object> meta = entry.getValue().getMetadata();
+            String sourceType = meta != null ? String.valueOf(meta.getOrDefault("sourceType", "PDF")) : "PDF";
+            if (!hasDocFilter && "CHAT".equalsIgnoreCase(sourceType)) {
+                hybridScore *= 0.88;
             }
 
             if (hybridScore >= effectiveThreshold) {

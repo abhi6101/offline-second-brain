@@ -67,13 +67,17 @@ export default function ChatView({ onInspectCitation }) {
   const [similarityThreshold, setSimilarityThreshold] = useState(0.40);
   const [showTuning, setShowTuning] = useState(false);
 
-  // Offline (Strict PDF RAG) vs Online (ChatGPT + Web) Mode
-  const [aiMode, setAiMode] = useState(() => localStorage.getItem('aiMode') || 'OFFLINE');
+  // Offline (Strict PDF RAG) vs Auto (Offline-first -> Online fallback) vs Online (ChatGPT + Web) Mode
+  const [aiMode, setAiMode] = useState(() => localStorage.getItem('aiMode') || 'AUTO');
   const isOnline = aiMode === 'ONLINE';
+  const isAuto = aiMode === 'AUTO';
 
   useEffect(() => {
-    document.documentElement.setAttribute('data-ai-mode', isOnline ? 'online' : 'offline');
-  }, [isOnline]);
+    document.documentElement.setAttribute(
+      'data-ai-mode',
+      isOnline ? 'online' : isAuto ? 'auto' : 'offline'
+    );
+  }, [isOnline, isAuto]);
   const [showOnlineSettings, setShowOnlineSettings] = useState(false);
   const [useWebSearch, setUseWebSearch] = useState(() => localStorage.getItem('useWebSearch') !== 'false');
   const [onlineBaseUrl, setOnlineBaseUrl] = useState(() => localStorage.getItem('onlineBaseUrl') || 'https://generativelanguage.googleapis.com/v1beta/openai');
@@ -335,6 +339,10 @@ export default function ChatView({ onInspectCitation }) {
               topSimilarityScore: payload.topSimilarityScore || 0,
               studyMode: payload.studyMode || modeToUse,
               mode: payload.mode || aiMode,
+              resolvedMode: payload.resolvedMode || (payload.mode === 'ONLINE' ? 'ONLINE' : 'OFFLINE'),
+              autoFallbackUsed: Boolean(payload.autoFallbackUsed),
+              offlineNote: payload.offlineNote || null,
+              onlineApiKeyConfigured: payload.onlineApiKeyConfigured !== false,
               feedback: 0,
               isStreaming: true,
             },
@@ -355,6 +363,16 @@ export default function ChatView({ onInspectCitation }) {
                     isStreaming: false,
                     refused: payload.refused,
                     topSimilarityScore: payload.topSimilarityScore,
+                    resolvedMode: payload.resolvedMode || m.resolvedMode,
+                    autoFallbackUsed:
+                      payload.autoFallbackUsed !== undefined
+                        ? Boolean(payload.autoFallbackUsed)
+                        : m.autoFallbackUsed,
+                    offlineNote: payload.offlineNote || m.offlineNote,
+                    onlineApiKeyConfigured:
+                      payload.onlineApiKeyConfigured !== undefined
+                        ? payload.onlineApiKeyConfigured
+                        : m.onlineApiKeyConfigured,
                     latency: {
                       retrievalMs: payload.retrievalMs,
                       generationMs: payload.generationMs,
@@ -769,7 +787,7 @@ export default function ChatView({ onInspectCitation }) {
 
             <div className="h-4 w-[1px] bg-slate-800 mx-1 hidden sm:block" />
 
-            {aiMode === 'OFFLINE' ? (
+            {aiMode !== 'ONLINE' ? (
               <>
                 <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                 <select
@@ -777,7 +795,7 @@ export default function ChatView({ onInspectCitation }) {
                   onChange={(e) => setScope(e.target.value)}
                   className="bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1 text-xs text-slate-200 outline-none focus:border-blue-500 max-w-xs flex-1 truncate"
                 >
-                  <option value="">All Uploaded Notes</option>
+                  <option value="">All Uploaded Notes &amp; Chats</option>
                   {documents.map((d) => (
                     <option key={d.id} value={d.id}>
                       Only: {d.fileName}
@@ -796,7 +814,7 @@ export default function ChatView({ onInspectCitation }) {
           </div>
 
           <div className="flex items-center gap-2">
-            {/* Offline vs Online Segmented Switch */}
+            {/* Offline vs Auto vs Online Segmented Switch */}
             <div className="flex items-center bg-slate-950 border border-slate-800 rounded-lg p-0.5">
               <button
                 type="button"
@@ -810,10 +828,26 @@ export default function ChatView({ onInspectCitation }) {
                     ? 'bg-emerald-600/20 text-emerald-300 border border-emerald-500/40'
                     : 'text-slate-400 hover:text-slate-200'
                 }`}
-                title="100% Offline Local RAG (Strict PDF notes only, zero internet)"
+                title="100% Offline Local RAG (Strict PDF notes & chats only, zero internet)"
               >
                 <WifiOff className="w-3 h-3" />
                 <span>Offline</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAiMode('AUTO');
+                  localStorage.setItem('aiMode', 'AUTO');
+                }}
+                className={`flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium transition ${
+                  aiMode === 'AUTO'
+                    ? 'bg-blue-600 text-white border border-blue-500'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+                title="Auto Mode: Try Offline notes first; if not found, automatically fall back to Online AI"
+              >
+                <Sparkles className="w-3 h-3" />
+                <span>Auto</span>
               </button>
               <button
                 type="button"
@@ -833,7 +867,7 @@ export default function ChatView({ onInspectCitation }) {
               </button>
             </div>
 
-            {aiMode === 'ONLINE' && (
+            {(aiMode === 'ONLINE' || aiMode === 'AUTO') && (
               <button
                 type="button"
                 onClick={() => setShowOnlineSettings(!showOnlineSettings)}
@@ -849,7 +883,7 @@ export default function ChatView({ onInspectCitation }) {
               </button>
             )}
 
-            {aiMode === 'OFFLINE' && (
+            {aiMode !== 'ONLINE' && (
               <button
                 onClick={() => setShowTuning(!showTuning)}
                 className={`flex items-center gap-1.5 px-2.5 py-1 text-[11px] rounded-lg border transition ${
@@ -887,7 +921,7 @@ export default function ChatView({ onInspectCitation }) {
         </div>
 
         {/* Online Mode Settings Drawer (Collapsible) */}
-        {aiMode === 'ONLINE' && showOnlineSettings && (
+        {(aiMode === 'ONLINE' || aiMode === 'AUTO') && showOnlineSettings && (
           <div className="bg-slate-900/90 border border-indigo-500/30 rounded-xl p-3 text-xs space-y-3 shrink-0 shadow-lg">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -1164,13 +1198,17 @@ export default function ChatView({ onInspectCitation }) {
                         <GraduationCap className="w-3 h-3" />
                         {STUDY_MODES.find((m) => m.id === msg.studyMode)?.label || msg.studyMode}
                       </span>
-                      {msg.mode === 'ONLINE' ? (
+                      {msg.autoFallbackUsed ? (
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.2 bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 rounded text-[9px]">
+                          <Sparkles className="w-2.5 h-2.5" /> Auto → Online
+                        </span>
+                      ) : msg.resolvedMode === 'ONLINE' || msg.mode === 'ONLINE' ? (
                         <span className="inline-flex items-center gap-1 px-1.5 py-0.2 bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 rounded text-[9px]">
                           <Globe className="w-2.5 h-2.5" /> Online
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1 px-1.5 py-0.2 bg-emerald-500/10 text-emerald-300 border border-emerald-500/20 rounded text-[9px]">
-                          <WifiOff className="w-2.5 h-2.5" /> Offline
+                          <WifiOff className="w-2.5 h-2.5" /> {msg.mode === 'AUTO' ? 'Auto → Offline' : 'Offline'}
                         </span>
                       )}
                     </div>
@@ -1179,6 +1217,37 @@ export default function ChatView({ onInspectCitation }) {
                         Top match: {Math.round(msg.topSimilarityScore * 100)}%
                       </span>
                     )}
+                  </div>
+                )}
+
+                {/* Two-part Auto Fallback Banner (Offline Check -> Online Answer) */}
+                {msg.role === 'assistant' && msg.autoFallbackUsed && (
+                  <div className="space-y-2">
+                    <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200 flex items-start gap-2">
+                      <WifiOff className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+                      <div>
+                        <span className="font-semibold text-amber-300">Offline Check: </span>
+                        <span>
+                          {msg.offlineNote || 'No matching answer found in your offline notes.'}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-indigo-500/10 border border-indigo-500/25 text-[11px]">
+                      <span className="inline-flex items-center gap-1.5 font-semibold text-indigo-300">
+                        <Globe className="w-3.5 h-3.5 text-indigo-400" />
+                        Online Answer
+                      </span>
+                      {!msg.onlineApiKeyConfigured && (
+                        <button
+                          type="button"
+                          onClick={() => setShowOnlineSettings(true)}
+                          className="text-[10px] text-indigo-300 hover:text-white underline"
+                        >
+                          No API key saved — using free Web + Qwen2.5 (open Online Setup)
+                        </button>
+                      )}
+                    </div>
                   </div>
                 )}
 
@@ -1200,21 +1269,45 @@ export default function ChatView({ onInspectCitation }) {
                       Source Citations:
                     </span>
                     <div className="flex flex-wrap gap-1.5">
-                      {msg.citations.map((c, i) => (
-                        <button
-                          key={i}
-                          onClick={() => onInspectCitation(c)}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-blue-500/10 hover:bg-blue-500/20 border border-blue-500/30 text-blue-400 text-[11px] rounded-lg transition"
-                        >
-                          <FileText className="w-3 h-3" />
-                          <span>
-                            {c.fileName} (Page {c.pageNumber})
-                          </span>
-                          <span className="font-mono text-[10px] text-blue-300">
-                            {Math.round(c.score * 100)}% match
-                          </span>
-                        </button>
-                      ))}
+                      {msg.citations.map((c, i) => {
+                        const isChatSource = c.sourceType === 'CHAT';
+                        return (
+                          <button
+                            key={i}
+                            onClick={() => {
+                              if (isChatSource && c.threadId) {
+                                handleSelectThread(c.threadId);
+                              } else {
+                                onInspectCitation(c);
+                              }
+                            }}
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 border text-[11px] rounded-lg transition ${
+                              isChatSource
+                                ? 'bg-purple-500/10 hover:bg-purple-500/20 border-purple-500/30 text-purple-300'
+                                : 'bg-blue-500/10 hover:bg-blue-500/20 border-blue-500/30 text-blue-400'
+                            }`}
+                            title={isChatSource ? 'Open earlier chat thread' : 'Inspect PDF source page'}
+                          >
+                            {isChatSource ? (
+                              <MessageSquare className="w-3 h-3" />
+                            ) : (
+                              <FileText className="w-3 h-3" />
+                            )}
+                            <span>
+                              {isChatSource
+                                ? `Past Chat: ${c.fileName}`
+                                : `${c.fileName} (Page ${c.pageNumber})`}
+                            </span>
+                            <span
+                              className={`font-mono text-[10px] ${
+                                isChatSource ? 'text-purple-200' : 'text-blue-300'
+                              }`}
+                            >
+                              {Math.round(c.score * 100)}% match
+                            </span>
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
                 )}
@@ -1367,7 +1460,7 @@ export default function ChatView({ onInspectCitation }) {
 
         {/* Input Bar */}
         <form onSubmit={handleSend} className="flex gap-2 shrink-0 items-center">
-          {aiMode === 'OFFLINE' && (
+          {aiMode !== 'ONLINE' && (
             <>
               <input
                 ref={pdfInputRef}
@@ -1401,6 +1494,8 @@ export default function ChatView({ onInspectCitation }) {
             placeholder={
               aiMode === 'ONLINE'
                 ? `Ask anything in Online ChatGPT mode (${STUDY_MODES.find((m) => m.id === studyMode)?.label})...`
+                : aiMode === 'AUTO'
+                ? `Auto mode: searches offline notes first, then Online AI if needed (${STUDY_MODES.find((m) => m.id === studyMode)?.label})...`
                 : scope
                 ? `Ask about "${documents.find((d) => d.id === scope)?.fileName || 'attached PDF'}"...`
                 : `Attach a PDF or ask from your notes (${STUDY_MODES.find((m) => m.id === studyMode)?.label})...`

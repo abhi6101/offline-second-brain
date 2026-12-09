@@ -233,6 +233,7 @@ export default function HistoryDrawer({
           <div className="flex items-center gap-1 mt-2 p-0.5 bg-slate-950/80 border border-slate-800/80 rounded-lg">
             {[
               { id: 'ALL', label: 'All' },
+              { id: 'AUTO', label: 'Auto' },
               { id: 'ONLINE', label: 'Online' },
               { id: 'OFFLINE', label: 'Offline' },
             ].map((tab) => {
@@ -244,8 +245,10 @@ export default function HistoryDrawer({
                   className={`flex-1 py-1 rounded-md text-[11px] font-medium transition ${
                     active
                       ? tab.id === 'ONLINE'
-                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                        ? 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/40'
                         : tab.id === 'OFFLINE'
+                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                        : tab.id === 'AUTO'
                         ? 'bg-blue-500/20 text-blue-300 border border-blue-500/40'
                         : 'bg-slate-800 text-slate-100 border border-slate-700'
                       : 'text-slate-400 hover:text-slate-200 border border-transparent'
@@ -358,6 +361,14 @@ export default function HistoryDrawer({
                                 >
                                   <Globe className="w-2.5 h-2.5" />
                                   <span>Online</span>
+                                </span>
+                              ) : thread.mode === 'AUTO' ? (
+                                <span
+                                  className="inline-flex items-center gap-0.5 px-1.5 py-0.2 bg-blue-500/15 text-blue-300 border border-blue-500/30 rounded text-[9px] shrink-0"
+                                  title="Auto mode (Offline first, Online fallback)"
+                                >
+                                  <Sparkles className="w-2.5 h-2.5" />
+                                  <span>Auto</span>
                                 </span>
                               ) : (
                                 <span

@@ -2,6 +2,7 @@ package com.secondbrain.generation;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.secondbrain.config.PersistentVectorStore;
 import com.secondbrain.dto.CitationDto;
 import com.secondbrain.dto.QueryRequest;
 import com.secondbrain.dto.QueryResponse;
@@ -30,6 +31,7 @@ public class GroundedGenerationService {
     private final ChatModel chatModel;
     private final QueryLogRepository queryLogRepository;
     private final OnlineAiService onlineAiService;
+    private final PersistentVectorStore persistentVectorStore;
     private final ObjectMapper objectMapper;
 
     @Value("${app.rag.similarity-threshold:0.40}")
@@ -37,15 +39,15 @@ public class GroundedGenerationService {
 
     private static final String GROUNDED_SYSTEM_PROMPT = """
     You are an offline, strictly grounded document assistant.
-    Your task is to answer the user's question relying STRICTLY and EXCLUSIVELY on the provided Uploaded Document Excerpts below (which may be lecture notes, offer letters, resumes, reports, or any PDF).
+    Your task is to answer the user's question relying STRICTLY on the provided Uploaded Document Excerpts below (which may be typed PDFs, handwritten/OCR lecture notes, offer letters, resumes, or reports).
 
     STRICT GROUNDING RULES:
-    1. Answer ONLY using facts stated in the provided excerpts. Do NOT use outside knowledge or fabricate facts.
-    2. Understand minor spelling mistakes or typos in the user's question (for example, "later" for "letter") and match them to the document content.
-    3. If the provided excerpts contain relevant facts, names, dates, roles, or summaries that answer or partially answer the question, you MUST provide that answer clearly and cite [File: XYZ.pdf, Page N].
-    4. ONLY if the provided excerpts are completely unrelated or contain no relevant information at all, state clearly:
+    1. Answer ONLY using facts, definitions, and terms present in the provided excerpts. Do NOT fabricate external facts.
+    2. Be tolerant of minor spelling mistakes, OCR noise, or broken spacing in handwritten/scanned excerpts, and match common course/subject acronyms (such as TOC, TAFL, DFA, NFA, DBMS, OS) when they clearly match the topic of the excerpts or file name.
+    3. If the provided excerpts contain relevant facts, definitions, formulas, headings, or partial answers related to the question, you MUST summarize and explain what is in the notes clearly and cite [File: XYZ.pdf, Page N] (or [Earlier Chat: Title]).
+    4. ONLY if the provided excerpts are completely unrelated and contain zero relevant information at all, state clearly:
        "The provided study notes do not contain sufficient information to answer this question."
-    5. Use Conversation History ONLY to understand what the user is referring to (e.g. "point 2" or "that company"), never as a substitute for facts in the excerpts.
+    5. Use Conversation History ONLY to understand what the user is referring to (e.g. "point 2" or "that topic"), never as a substitute for facts in the excerpts.
     6. Keep your tone concise, precise, and helpful.
     """;
 
@@ -61,10 +63,12 @@ public class GroundedGenerationService {
 
     public GroundedGenerationService(ChatModel chatModel,
                                      QueryLogRepository queryLogRepository,
-                                     OnlineAiService onlineAiService) {
+                                     OnlineAiService onlineAiService,
+                                     PersistentVectorStore persistentVectorStore) {
         this.chatModel = chatModel;
         this.queryLogRepository = queryLogRepository;
         this.onlineAiService = onlineAiService;
+        this.persistentVectorStore = persistentVectorStore;
         this.objectMapper = new ObjectMapper();
     }
 
@@ -87,6 +91,8 @@ public class GroundedGenerationService {
 
             String docId = (String) meta.getOrDefault("docId", "");
             String fileName = (String) meta.getOrDefault("fileName", "Unknown");
+            String sourceType = String.valueOf(meta.getOrDefault("sourceType", "PDF"));
+            String chunkThreadId = (String) meta.get("threadId");
             int pageNum = meta.containsKey("pageNumber") ? ((Number) meta.get("pageNumber")).intValue() : 1;
             Double score = doc.getScore();
             double roundedScore = score != null ? Math.round(score * 1000.0) / 1000.0 : 0.85;
@@ -98,10 +104,27 @@ public class GroundedGenerationService {
             String text = doc.getText();
             String snippet = text.length() > 260 ? text.substring(0, 260) + "..." : text;
 
-            contextBuilder.append(String.format("--- [Source %d | File: %s | Page: %d] ---\n%s\n\n",
-                    i + 1, fileName, pageNum, text));
+            if (i < 2) {
+                String preview = text.replaceAll("\\s+", " ").trim();
+                if (preview.length() > 160) {
+                    preview = preview.substring(0, 160) + "...";
+                }
+                logger.info("Prompt chunk #{} [type={}, file={}, page={}, score={}]: \"{}\"",
+                        i + 1, sourceType, fileName, pageNum, roundedScore, preview);
+            }
 
-            citations.add(new CitationDto(docId, fileName, pageNum, roundedScore, snippet));
+            if ("CHAT".equalsIgnoreCase(sourceType)) {
+                contextBuilder.append(String.format("--- [Source %d | Earlier Chat: %s] ---\n%s\n\n",
+                        i + 1, fileName, text));
+            } else {
+                contextBuilder.append(String.format("--- [Source %d | File: %s | Page: %d] ---\n%s\n\n",
+                        i + 1, fileName, pageNum, text));
+            }
+
+            CitationDto citation = new CitationDto(docId, fileName, pageNum, roundedScore, snippet);
+            citation.setSourceType(sourceType);
+            citation.setThreadId(chunkThreadId);
+            citations.add(citation);
         }
 
         StringBuilder historyBuilder = new StringBuilder();
@@ -187,12 +210,31 @@ public class GroundedGenerationService {
 
     public QueryResponse generateAnswer(Long userId, String threadId, String query, String docFilter,
                                       List<Document> chunks, List<QueryLog> recentTurns, double retrievalMs, String studyMode) {
+        return generateAnswer(userId, threadId, query, docFilter, chunks, recentTurns, retrievalMs, studyMode, null);
+    }
+
+    public QueryResponse generateAnswer(Long userId, String threadId, String query, String docFilter,
+                                      List<Document> chunks, List<QueryLog> recentTurns, double retrievalMs, String studyMode,
+                                      QueryRequest request) {
         String queryId = UUID.randomUUID().toString();
         String effectiveMode = (studyMode != null && !studyMode.isBlank()) ? studyMode.toUpperCase() : "STANDARD";
+        boolean isOnline = request != null && "ONLINE".equalsIgnoreCase(request.getMode());
+        boolean isAuto = request != null && "AUTO".equalsIgnoreCase(request.getMode());
+
+        if (isOnline) {
+            return runOnlineSync(queryId, userId, threadId, docFilter, query, chunks, recentTurns, retrievalMs, effectiveMode, request, false, null, Collections.emptyList());
+        }
 
         if (chunks == null || chunks.isEmpty()) {
+            if (isAuto) {
+                String note = "No matching passages were found in your offline PDFs or past offline chats.";
+                return runOnlineSync(queryId, userId, threadId, docFilter, query, Collections.emptyList(), recentTurns, retrievalMs, effectiveMode, request, true, note, Collections.emptyList());
+            }
             logQuery(queryId, userId, threadId, docFilter, query, REFUSAL_MESSAGE, Collections.emptyList(), retrievalMs, 0.0, true, 0.0, effectiveMode);
-            return new QueryResponse(queryId, REFUSAL_MESSAGE, Collections.emptyList(), retrievalMs, 0.0, true, 0.0, effectiveMode);
+            QueryResponse resp = new QueryResponse(queryId, REFUSAL_MESSAGE, Collections.emptyList(), retrievalMs, 0.0, true, 0.0, effectiveMode);
+            resp.setResolvedMode("OFFLINE");
+            resp.setAutoFallbackUsed(false);
+            return resp;
         }
 
         PreparedPrompt prepared = preparePrompt(query, chunks, recentTurns, studyMode);
@@ -209,10 +251,61 @@ public class GroundedGenerationService {
         double genMs = (double) (tEnd - tStart);
 
         boolean isRefused = isRefusalAnswer(answer);
+        if (isAuto && isRefused) {
+            String note = "Offline study notes did not contain sufficient evidence for this question.";
+            return runOnlineSync(queryId, userId, threadId, docFilter, query, Collections.emptyList(), recentTurns, retrievalMs, effectiveMode, request, true, note, prepared.citations());
+        }
 
         logQuery(queryId, userId, threadId, docFilter, query, answer, prepared.citations(), retrievalMs, genMs, isRefused, prepared.topScore(), prepared.effectiveMode());
+        if (!isRefused) {
+            persistentVectorStore.indexChatTurn(userId, threadId, null, queryId, query, answer);
+        }
 
-        return new QueryResponse(queryId, answer, prepared.citations(), retrievalMs, genMs, isRefused, prepared.topScore(), prepared.effectiveMode());
+        QueryResponse resp = new QueryResponse(queryId, answer, prepared.citations(), retrievalMs, genMs, isRefused, prepared.topScore(), prepared.effectiveMode());
+        resp.setResolvedMode("OFFLINE");
+        resp.setAutoFallbackUsed(false);
+        return resp;
+    }
+
+    private QueryResponse runOnlineSync(String queryId, Long userId, String threadId, String docFilter, String query,
+                                        List<Document> chunks, List<QueryLog> recentTurns, double retrievalMs, String effectiveMode,
+                                        QueryRequest request, boolean autoFallbackUsed, String offlineNote, List<CitationDto> offlineCitations) {
+        boolean useWeb = request == null || request.getUseWebSearch() == null || Boolean.TRUE.equals(request.getUseWebSearch());
+        String webContext = useWeb ? onlineAiService.fetchWebContext(query) : "";
+        PreparedPrompt onlinePrepared = prepareOnlinePrompt(query, chunks, recentTurns, effectiveMode, webContext);
+        boolean hasKey = request != null && onlineAiService.hasApiKey(request.getOnlineApiKey());
+
+        long tStart = System.currentTimeMillis();
+        String answer;
+        try {
+            if (hasKey) {
+                String userOnlyPrompt = onlinePrepared.fullPrompt().substring(ONLINE_SYSTEM_PROMPT.length()).trim();
+                answer = onlineAiService.streamOpenAiCompatible(
+                        ONLINE_SYSTEM_PROMPT,
+                        userOnlyPrompt,
+                        request.getOnlineBaseUrl(),
+                        request.getOnlineModel(),
+                        request.getOnlineApiKey(),
+                        token -> {}
+                );
+            } else {
+                answer = chatModel.call(new Prompt(onlinePrepared.fullPrompt())).getResult().getOutput().getText().trim();
+            }
+        } catch (Exception e) {
+            logger.error("Online sync generation failed: {}", e.getMessage());
+            answer = "Online AI generation failed: " + e.getMessage();
+        }
+        double genMs = (double) (System.currentTimeMillis() - tStart);
+
+        List<CitationDto> mergedCitations = offlineCitations != null && !offlineCitations.isEmpty() ? offlineCitations : onlinePrepared.citations();
+        logQuery(queryId, userId, threadId, docFilter, query, answer, mergedCitations, retrievalMs, genMs, false, onlinePrepared.topScore(), onlinePrepared.effectiveMode());
+
+        QueryResponse resp = new QueryResponse(queryId, answer, mergedCitations, retrievalMs, genMs, false, onlinePrepared.topScore(), onlinePrepared.effectiveMode());
+        resp.setResolvedMode("ONLINE");
+        resp.setAutoFallbackUsed(autoFallbackUsed);
+        resp.setOfflineNote(offlineNote);
+        resp.setOnlineApiKeyConfigured(hasKey);
+        return resp;
     }
 
     public SseEmitter streamAnswer(Long userId, String threadId, String threadTitle, String query, String docFilter,
@@ -227,8 +320,16 @@ public class GroundedGenerationService {
         String queryId = UUID.randomUUID().toString();
         String effectiveMode = (studyMode != null && !studyMode.isBlank()) ? studyMode.toUpperCase() : "STANDARD";
         boolean isOnline = request != null && "ONLINE".equalsIgnoreCase(request.getMode());
+        boolean isAuto = request != null && "AUTO".equalsIgnoreCase(request.getMode());
 
         if (!isOnline && (chunks == null || chunks.isEmpty())) {
+            if (isAuto) {
+                String offlineNote = "No matching passages were found in your offline PDFs or past offline chats.";
+                streamOnlineAnswer(emitter, queryId, userId, threadId, threadTitle, docFilter, query,
+                        Collections.emptyList(), recentTurns, retrievalMs, studyMode, request, true, offlineNote, Collections.emptyList());
+                return emitter;
+            }
+
             logQuery(queryId, userId, threadId, docFilter, query, REFUSAL_MESSAGE, Collections.emptyList(), retrievalMs, 0.0, true, 0.0, effectiveMode);
             try {
                 sendSseEvent(emitter, "meta", Map.of(
@@ -238,7 +339,9 @@ public class GroundedGenerationService {
                         "citations", Collections.emptyList(),
                         "retrievalMs", retrievalMs,
                         "topSimilarityScore", 0.0,
-                        "studyMode", effectiveMode
+                        "studyMode", effectiveMode,
+                        "resolvedMode", "OFFLINE",
+                        "autoFallbackUsed", false
                 ));
                 sendSseEvent(emitter, "token", Map.of("text", REFUSAL_MESSAGE));
                 sendSseEvent(emitter, "done", Map.of(
@@ -250,7 +353,9 @@ public class GroundedGenerationService {
                         "totalLatencyMs", retrievalMs,
                         "refused", true,
                         "topSimilarityScore", 0.0,
-                        "studyMode", effectiveMode
+                        "studyMode", effectiveMode,
+                        "resolvedMode", "OFFLINE",
+                        "autoFallbackUsed", false
                 ));
                 emitter.complete();
             } catch (Exception e) {
@@ -260,47 +365,43 @@ public class GroundedGenerationService {
         }
 
         if (isOnline) {
-            boolean useWeb = request.getUseWebSearch() == null || Boolean.TRUE.equals(request.getUseWebSearch());
-            String webContext = useWeb ? onlineAiService.fetchWebContext(query) : "";
-            PreparedPrompt onlinePrepared = prepareOnlinePrompt(query, chunks, recentTurns, studyMode, webContext);
+            streamOnlineAnswer(emitter, queryId, userId, threadId, threadTitle, docFilter, query,
+                    chunks, recentTurns, retrievalMs, studyMode, request, false, null, Collections.emptyList());
+            return emitter;
+        }
 
-            try {
-                sendSseEvent(emitter, "meta", Map.of(
-                        "queryId", queryId,
-                        "threadId", threadId,
-                        "threadTitle", threadTitle,
-                        "citations", onlinePrepared.citations(),
-                        "retrievalMs", retrievalMs,
-                        "topSimilarityScore", onlinePrepared.topScore(),
-                        "studyMode", onlinePrepared.effectiveMode(),
-                        "mode", "ONLINE"
-                ));
-            } catch (Exception e) {
-                emitter.completeWithError(e);
-                return emitter;
-            }
+        PreparedPrompt prepared = preparePrompt(query, chunks, recentTurns, studyMode);
 
-            // If user/config provided an OpenAI-compatible API key, stream from cloud API; otherwise stream via local Ollama with web + general knowledge
-            if (onlineAiService.hasApiKey(request.getOnlineApiKey())) {
+        if (isAuto) {
+            CompletableFuture.runAsync(() -> {
                 long tStart = System.currentTimeMillis();
-                CompletableFuture.runAsync(() -> {
+                String offlineAnswer;
+                try {
+                    offlineAnswer = chatModel.call(new Prompt(prepared.fullPrompt())).getResult().getOutput().getText().trim();
+                } catch (Exception e) {
+                    offlineAnswer = "";
+                }
+
+                boolean isRefused = offlineAnswer.isBlank() || isRefusalAnswer(offlineAnswer);
+                if (!isRefused) {
+                    double genMs = (double) (System.currentTimeMillis() - tStart);
+                    double totalMs = Math.round((retrievalMs + genMs) * 10.0) / 10.0;
+                    logQuery(queryId, userId, threadId, docFilter, query, offlineAnswer, prepared.citations(), retrievalMs, genMs, false, prepared.topScore(), prepared.effectiveMode());
+                    persistentVectorStore.indexChatTurn(userId, threadId, threadTitle, queryId, query, offlineAnswer);
                     try {
-                        String userOnlyPrompt = onlinePrepared.fullPrompt().substring(ONLINE_SYSTEM_PROMPT.length()).trim();
-                        String finalAnswer = onlineAiService.streamOpenAiCompatible(
-                                ONLINE_SYSTEM_PROMPT,
-                                userOnlyPrompt,
-                                request.getOnlineBaseUrl(),
-                                request.getOnlineModel(),
-                                request.getOnlineApiKey(),
-                                token -> {
-                                    try {
-                                        sendSseEvent(emitter, "token", Map.of("text", token));
-                                    } catch (IOException ignored) {}
-                                }
-                        );
-                        double genMs = (double) (System.currentTimeMillis() - tStart);
-                        double totalMs = Math.round((retrievalMs + genMs) * 10.0) / 10.0;
-                        logQuery(queryId, userId, threadId, docFilter, query, finalAnswer, onlinePrepared.citations(), retrievalMs, genMs, false, onlinePrepared.topScore(), onlinePrepared.effectiveMode());
+                        sendSseEvent(emitter, "meta", Map.of(
+                                "queryId", queryId,
+                                "threadId", threadId,
+                                "threadTitle", threadTitle,
+                                "citations", prepared.citations(),
+                                "retrievalMs", retrievalMs,
+                                "topSimilarityScore", prepared.topScore(),
+                                "studyMode", prepared.effectiveMode(),
+                                "mode", "AUTO",
+                                "resolvedMode", "OFFLINE",
+                                "autoFallbackUsed", false
+                        ));
+                        sendSseEvent(emitter, "token", Map.of("text", offlineAnswer));
                         sendSseEvent(emitter, "done", Map.of(
                                 "queryId", queryId,
                                 "threadId", threadId,
@@ -309,27 +410,23 @@ public class GroundedGenerationService {
                                 "generationMs", genMs,
                                 "totalLatencyMs", totalMs,
                                 "refused", false,
-                                "topSimilarityScore", onlinePrepared.topScore(),
-                                "studyMode", onlinePrepared.effectiveMode()
+                                "topSimilarityScore", prepared.topScore(),
+                                "studyMode", prepared.effectiveMode(),
+                                "resolvedMode", "OFFLINE",
+                                "autoFallbackUsed", false
                         ));
                         emitter.complete();
-                    } catch (Exception ex) {
-                        logger.error("Online API streaming failed: {}", ex.getMessage());
-                        try {
-                            sendSseEvent(emitter, "error", Map.of("message", ex.getMessage()));
-                        } catch (Exception ignored) {}
-                        emitter.complete();
+                    } catch (Exception e) {
+                        emitter.completeWithError(e);
                     }
-                });
-                return emitter;
-            }
-
-            // Free Online Mode: stream via local Ollama (qwen2.5:3b) with live web + general knowledge
-            streamWithOllama(emitter, queryId, userId, threadId, threadTitle, docFilter, query, onlinePrepared, retrievalMs, false);
+                } else {
+                    String offlineNote = "Offline study notes did not contain sufficient evidence for this question.";
+                    streamOnlineAnswer(emitter, queryId, userId, threadId, threadTitle, docFilter, query,
+                            Collections.emptyList(), recentTurns, retrievalMs, studyMode, request, true, offlineNote, prepared.citations());
+                }
+            });
             return emitter;
         }
-
-        PreparedPrompt prepared = preparePrompt(query, chunks, recentTurns, studyMode);
 
         try {
             sendSseEvent(emitter, "meta", Map.of(
@@ -349,6 +446,106 @@ public class GroundedGenerationService {
 
         streamWithOllama(emitter, queryId, userId, threadId, threadTitle, docFilter, query, prepared, retrievalMs, true);
         return emitter;
+    }
+
+    private void streamOnlineAnswer(SseEmitter emitter,
+                                    String queryId,
+                                    Long userId,
+                                    String threadId,
+                                    String threadTitle,
+                                    String docFilter,
+                                    String query,
+                                    List<Document> chunks,
+                                    List<QueryLog> recentTurns,
+                                    double retrievalMs,
+                                    String studyMode,
+                                    QueryRequest request,
+                                    boolean autoFallbackUsed,
+                                    String offlineNote,
+                                    List<CitationDto> offlineCitations) {
+        boolean useWeb = request == null || request.getUseWebSearch() == null || Boolean.TRUE.equals(request.getUseWebSearch());
+        String webContext = useWeb ? onlineAiService.fetchWebContext(query) : "";
+        PreparedPrompt onlinePrepared = prepareOnlinePrompt(query, chunks, recentTurns, studyMode, webContext);
+        boolean hasKey = request != null && onlineAiService.hasApiKey(request.getOnlineApiKey());
+        List<CitationDto> mergedCitations = (offlineCitations != null && !offlineCitations.isEmpty())
+                ? offlineCitations
+                : onlinePrepared.citations();
+
+        Map<String, Object> metaPayload = new HashMap<>();
+        metaPayload.put("queryId", queryId);
+        metaPayload.put("threadId", threadId);
+        metaPayload.put("threadTitle", threadTitle);
+        metaPayload.put("citations", mergedCitations);
+        metaPayload.put("retrievalMs", retrievalMs);
+        metaPayload.put("topSimilarityScore", onlinePrepared.topScore());
+        metaPayload.put("studyMode", onlinePrepared.effectiveMode());
+        metaPayload.put("mode", autoFallbackUsed ? "AUTO" : "ONLINE");
+        metaPayload.put("resolvedMode", "ONLINE");
+        metaPayload.put("autoFallbackUsed", autoFallbackUsed);
+        metaPayload.put("onlineApiKeyConfigured", hasKey);
+        if (offlineNote != null) {
+            metaPayload.put("offlineNote", offlineNote);
+        }
+
+        try {
+            sendSseEvent(emitter, "meta", metaPayload);
+        } catch (Exception e) {
+            emitter.completeWithError(e);
+            return;
+        }
+
+        if (hasKey) {
+            long tStart = System.currentTimeMillis();
+            CompletableFuture.runAsync(() -> {
+                try {
+                    String userOnlyPrompt = onlinePrepared.fullPrompt().substring(ONLINE_SYSTEM_PROMPT.length()).trim();
+                    String finalAnswer = onlineAiService.streamOpenAiCompatible(
+                            ONLINE_SYSTEM_PROMPT,
+                            userOnlyPrompt,
+                            request.getOnlineBaseUrl(),
+                            request.getOnlineModel(),
+                            request.getOnlineApiKey(),
+                            token -> {
+                                try {
+                                    sendSseEvent(emitter, "token", Map.of("text", token));
+                                } catch (IOException ignored) {}
+                            }
+                    );
+                    double genMs = (double) (System.currentTimeMillis() - tStart);
+                    double totalMs = Math.round((retrievalMs + genMs) * 10.0) / 10.0;
+                    logQuery(queryId, userId, threadId, docFilter, query, finalAnswer, mergedCitations, retrievalMs, genMs, false, onlinePrepared.topScore(), onlinePrepared.effectiveMode());
+
+                    Map<String, Object> donePayload = new HashMap<>();
+                    donePayload.put("queryId", queryId);
+                    donePayload.put("threadId", threadId);
+                    donePayload.put("threadTitle", threadTitle);
+                    donePayload.put("retrievalMs", retrievalMs);
+                    donePayload.put("generationMs", genMs);
+                    donePayload.put("totalLatencyMs", totalMs);
+                    donePayload.put("refused", false);
+                    donePayload.put("topSimilarityScore", onlinePrepared.topScore());
+                    donePayload.put("studyMode", onlinePrepared.effectiveMode());
+                    donePayload.put("resolvedMode", "ONLINE");
+                    donePayload.put("autoFallbackUsed", autoFallbackUsed);
+                    donePayload.put("onlineApiKeyConfigured", true);
+                    if (offlineNote != null) {
+                        donePayload.put("offlineNote", offlineNote);
+                    }
+                    sendSseEvent(emitter, "done", donePayload);
+                    emitter.complete();
+                } catch (Exception ex) {
+                    logger.error("Online API streaming failed: {}", ex.getMessage());
+                    try {
+                        sendSseEvent(emitter, "error", Map.of("message", ex.getMessage()));
+                    } catch (Exception ignored) {}
+                    emitter.complete();
+                }
+            });
+            return;
+        }
+
+        // Free Online Mode: stream via local Ollama (qwen2.5:3b) with live web + general knowledge
+        streamWithOllama(emitter, queryId, userId, threadId, threadTitle, docFilter, query, onlinePrepared, retrievalMs, false);
     }
 
     private void streamWithOllama(SseEmitter emitter, String queryId, Long userId, String threadId, String threadTitle,
@@ -396,6 +593,9 @@ public class GroundedGenerationService {
                     }
                     boolean isRefused = checkRefusal && isRefusalAnswer(finalAnswer);
                     logQuery(queryId, userId, threadId, docFilter, query, finalAnswer, prepared.citations(), retrievalMs, genMs, isRefused, prepared.topScore(), prepared.effectiveMode());
+                    if (checkRefusal && !isRefused) {
+                        persistentVectorStore.indexChatTurn(userId, threadId, threadTitle, queryId, query, finalAnswer);
+                    }
 
                     try {
                         sendSseEvent(emitter, "done", Map.of(

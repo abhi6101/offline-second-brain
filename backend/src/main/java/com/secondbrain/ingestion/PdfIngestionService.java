@@ -65,11 +65,22 @@ public class PdfIngestionService {
 
     @Transactional
     public DocumentDto ingestPdf(MultipartFile file, Long userId) throws IOException {
-        return ingestPdf(file, userId, false);
+        return ingestPdf(file, userId, false, "AUTO", null, null, null);
     }
 
     @Transactional
     public DocumentDto ingestPdf(MultipartFile file, Long userId, boolean forceReindex) throws IOException {
+        return ingestPdf(file, userId, forceReindex, "AUTO", null, null, null);
+    }
+
+    @Transactional
+    public DocumentDto ingestPdf(MultipartFile file,
+                                 Long userId,
+                                 boolean forceReindex,
+                                 String ocrMode,
+                                 String onlineBaseUrl,
+                                 String onlineModel,
+                                 String onlineApiKey) throws IOException {
         String originalFilename = file.getOriginalFilename();
         if (originalFilename == null) {
             throw new IllegalArgumentException("Filename is required.");
@@ -82,6 +93,12 @@ public class PdfIngestionService {
         if (!isPdf && !isImage) {
             throw new IllegalArgumentException("Only PDF documents or note images (PNG, JPG, WEBP) are supported.");
         }
+
+        String normalizedMode = (ocrMode == null || ocrMode.isBlank())
+                ? "AUTO"
+                : ocrMode.trim().toUpperCase(Locale.ROOT);
+        boolean hasOnlineKey = onlineApiKey != null && !onlineApiKey.isBlank();
+        boolean tryOnline = ("ONLINE".equals(normalizedMode) || "AUTO".equals(normalizedMode)) && hasOnlineKey;
 
         byte[] fileBytes = file.getBytes();
 
@@ -136,102 +153,194 @@ public class PdfIngestionService {
             fos.write(fileBytes);
         }
 
-        List<DocumentPage> pagesToSave = new ArrayList<>();
-        List<org.springframework.ai.document.Document> aiDocuments = new ArrayList<>();
-        Boolean visionAvailable = null;
+        boolean completed = false;
+        try {
+            List<DocumentPage> pagesToSave = new ArrayList<>();
+            List<org.springframework.ai.document.Document> aiDocuments = new ArrayList<>();
+            Boolean visionAvailable = null;
+            boolean usedDigital = false;
+            boolean usedOnlineOcr = false;
+            boolean usedOfflineOcr = false;
+            boolean onlineFallbackUsed = false;
 
-        int pageCount;
-        if (isImage) {
-            pageCount = 1;
-            visionAvailable = offlineOcrService.isVisionModelAvailable();
-            if (visionAvailable) {
-                logger.info("Running offline Vision OCR ({}) on uploaded image '{}'", offlineOcrService.getVisionModel(), originalFilename);
-                String ocrText = offlineOcrService.transcribeImage(fileBytes);
-                pagesToSave.add(new DocumentPage(docId, 1, ocrText));
-                addChunksForPage(aiDocuments, ocrText, userId, docId, originalFilename, 1);
-            }
-        } else {
-            try (PDDocument pdDocument = Loader.loadPDF(fileBytes)) {
-                pageCount = pdDocument.getNumberOfPages();
-                PDFTextStripper stripper = new PDFTextStripper();
-                PDFRenderer renderer = null;
+            int pageCount;
+            if (isImage) {
+                pageCount = 1;
+                String mimeType = guessImageMimeType(lowerName);
+                OcrOutcome outcome = runImageOcr(
+                        fileBytes, mimeType, tryOnline, normalizedMode,
+                        onlineBaseUrl, onlineModel, onlineApiKey, visionAvailable
+                );
+                visionAvailable = outcome.visionAvailable;
+                usedOnlineOcr |= outcome.usedOnline;
+                usedOfflineOcr |= outcome.usedOffline;
+                onlineFallbackUsed |= outcome.fallbackToOffline;
 
-                for (int p = 1; p <= pageCount; p++) {
-                    stripper.setStartPage(p);
-                    stripper.setEndPage(p);
-                    String pageText = stripper.getText(pdDocument).trim();
+                pagesToSave.add(new DocumentPage(docId, 1, outcome.text));
+                addChunksForPage(aiDocuments, outcome.text, userId, docId, originalFilename, 1);
+            } else {
+                try (PDDocument pdDocument = Loader.loadPDF(fileBytes)) {
+                    pageCount = pdDocument.getNumberOfPages();
+                    PDFTextStripper stripper = new PDFTextStripper();
+                    PDFRenderer renderer = null;
 
-                    // Fallback to 100% Offline Vision OCR when a page has little/no digital text (handwritten or scanned)
-                    if (pageText.length() < minDigitalChars) {
-                        if (visionAvailable == null) {
-                            visionAvailable = offlineOcrService.isVisionModelAvailable();
+                    for (int p = 1; p <= pageCount; p++) {
+                        if (Thread.currentThread().isInterrupted()) {
+                            throw new IOException("Document ingestion was interrupted.");
                         }
-                        if (visionAvailable) {
+                        stripper.setStartPage(p);
+                        stripper.setEndPage(p);
+                        String pageText = stripper.getText(pdDocument).trim();
+
+                        if (pageText.length() >= minDigitalChars) {
+                            usedDigital = true;
+                        } else {
+                            // Low-text or handwritten/scanned page -> run Online/Offline Vision OCR
                             if (renderer == null) {
                                 renderer = new PDFRenderer(pdDocument);
                             }
-                            logger.info("Page {} of '{}' has {} chars; running offline Vision OCR ({})",
-                                    p, originalFilename, pageText.length(), offlineOcrService.getVisionModel());
+                            logger.info("Page {} of '{}' has {} chars (< {}); running Vision OCR (mode={})",
+                                    p, originalFilename, pageText.length(), minDigitalChars, normalizedMode);
                             BufferedImage bim = renderer.renderImageWithDPI(p - 1, 150f, ImageType.RGB);
                             ByteArrayOutputStream baos = new ByteArrayOutputStream();
                             ImageIO.write(bim, "png", baos);
-                            String ocrText = offlineOcrService.transcribeImage(baos.toByteArray());
-                            if (!ocrText.isBlank()) {
-                                pageText = pageText.isEmpty() ? ocrText : (pageText + "\n" + ocrText);
+
+                            OcrOutcome outcome = runImageOcr(
+                                    baos.toByteArray(), "image/png", tryOnline, normalizedMode,
+                                    onlineBaseUrl, onlineModel, onlineApiKey, visionAvailable
+                            );
+                            visionAvailable = outcome.visionAvailable;
+                            usedOnlineOcr |= outcome.usedOnline;
+                            usedOfflineOcr |= outcome.usedOffline;
+                            onlineFallbackUsed |= outcome.fallbackToOffline;
+
+                            if (!outcome.text.isBlank()) {
+                                pageText = pageText.isEmpty() ? outcome.text : (pageText + "\n" + outcome.text);
                             }
                         }
-                    }
 
-                    pagesToSave.add(new DocumentPage(docId, p, pageText));
-                    addChunksForPage(aiDocuments, pageText, userId, docId, originalFilename, p);
+                        pagesToSave.add(new DocumentPage(docId, p, pageText));
+                        addChunksForPage(aiDocuments, pageText, userId, docId, originalFilename, p);
+                    }
                 }
             }
-        }
 
-        // Prevent silently storing empty 0-chunk handwritten/scanned files
-        if (aiDocuments.isEmpty()) {
-            targetFile.delete();
-            boolean hasVision = Boolean.TRUE.equals(visionAvailable);
-            if (!hasVision) {
+            // Prevent silently storing empty 0-chunk handwritten/scanned files
+            if (aiDocuments.isEmpty()) {
+                boolean hasVision = Boolean.TRUE.equals(visionAvailable);
+                if (!hasVision && !tryOnline) {
+                    throw new IllegalArgumentException(
+                            "No readable text found (this looks like a handwritten or scanned file). " +
+                            "To enable 100% offline handwriting OCR, pull the local vision model: ollama pull " +
+                            offlineOcrService.getVisionModel()
+                    );
+                }
                 throw new IllegalArgumentException(
-                        "No readable text found (this looks like a handwritten or scanned file). " +
-                        "To enable 100% offline handwriting OCR, pull the local vision model: ollama pull " +
-                        offlineOcrService.getVisionModel()
+                        "No readable text could be extracted from this handwritten/scanned file. Please upload a clearer scan or typed PDF."
                 );
             }
-            throw new IllegalArgumentException(
-                    "No readable text could be extracted from this handwritten/scanned file. Please upload a clearer scan or typed PDF."
+
+            // Save raw pages for citation inspector
+            documentPageRepository.saveAll(pagesToSave);
+
+            // Vectorize and embed with Ollama (nomic-embed-text) into persistent SimpleVectorStore
+            persistentVectorStore.add(aiDocuments);
+            logger.info("Indexed {} chunks for doc '{}' into persistent SimpleVectorStore", aiDocuments.size(), originalFilename);
+
+            // Save document metadata with fileHash
+            Document document = new Document(
+                    docId,
+                    userId,
+                    originalFilename,
+                    targetFile.getAbsolutePath(),
+                    pageCount,
+                    aiDocuments.size(),
+                    file.getSize(),
+                    fileHash
             );
+            documentRepository.save(document);
+
+            DocumentDto dto = new DocumentDto(
+                    document.getId(),
+                    document.getFileName(),
+                    document.getPageCount(),
+                    document.getChunkCount(),
+                    document.getFileSize(),
+                    document.getUploadedAt()
+            );
+            dto.setExtractionMethod(buildExtractionLabel(usedDigital, usedOnlineOcr, usedOfflineOcr, onlineFallbackUsed, normalizedMode, hasOnlineKey));
+            completed = true;
+            return dto;
+        } finally {
+            if (!completed && targetFile.exists()) {
+                targetFile.delete();
+                logger.info("Cleaned up incomplete upload file '{}'", targetFile.getName());
+            }
+        }
+    }
+
+    private OcrOutcome runImageOcr(byte[] imageBytes,
+                                   String mimeType,
+                                   boolean tryOnline,
+                                   String normalizedMode,
+                                   String onlineBaseUrl,
+                                   String onlineModel,
+                                   String onlineApiKey,
+                                   Boolean cachedVisionAvailable) {
+        String text = "";
+        boolean usedOnline = false;
+        boolean usedOffline = false;
+        boolean fallbackToOffline = false;
+        Boolean visionAvailable = cachedVisionAvailable;
+
+        if (tryOnline) {
+            text = offlineOcrService.transcribeImageOnline(imageBytes, mimeType, onlineBaseUrl, onlineModel, onlineApiKey);
+            if (!text.isBlank()) {
+                usedOnline = true;
+                return new OcrOutcome(text, true, false, false, visionAvailable);
+            }
+            fallbackToOffline = true;
+        } else if ("ONLINE".equals(normalizedMode)) {
+            // Online requested without saved API key -> fallback to offline
+            fallbackToOffline = true;
         }
 
-        // Save raw pages for citation inspector
-        documentPageRepository.saveAll(pagesToSave);
+        if (visionAvailable == null) {
+            visionAvailable = offlineOcrService.isVisionModelAvailable();
+        }
+        if (visionAvailable) {
+            text = offlineOcrService.transcribeImage(imageBytes);
+            if (!text.isBlank()) {
+                usedOffline = true;
+            }
+        }
 
-        // Vectorize and embed with Ollama (nomic-embed-text) into persistent SimpleVectorStore
-        persistentVectorStore.add(aiDocuments);
-        logger.info("Indexed {} chunks for doc '{}' into persistent SimpleVectorStore", aiDocuments.size(), originalFilename);
+        return new OcrOutcome(text, usedOnline, usedOffline, fallbackToOffline, visionAvailable);
+    }
 
-        // Save document metadata with fileHash
-        Document document = new Document(
-                docId,
-                userId,
-                originalFilename,
-                targetFile.getAbsolutePath(),
-                pageCount,
-                aiDocuments.size(),
-                file.getSize(),
-                fileHash
-        );
-        documentRepository.save(document);
+    private String buildExtractionLabel(boolean usedDigital,
+                                        boolean usedOnlineOcr,
+                                        boolean usedOfflineOcr,
+                                        boolean onlineFallbackUsed,
+                                        String normalizedMode,
+                                        boolean hasOnlineKey) {
+        List<String> parts = new ArrayList<>();
+        if (usedDigital) parts.add("PDFTextStripper");
+        if (usedOnlineOcr) parts.add("Online AI Vision");
+        if (usedOfflineOcr) {
+            String offlineLabel = "Offline Vision (" + offlineOcrService.getVisionModel() + ")";
+            if (onlineFallbackUsed && ("ONLINE".equals(normalizedMode) || hasOnlineKey)) {
+                offlineLabel += " [fallback from Online]";
+            }
+            parts.add(offlineLabel);
+        }
+        return parts.isEmpty() ? "PDFTextStripper" : String.join(" + ", parts);
+    }
 
-        return new DocumentDto(
-                document.getId(),
-                document.getFileName(),
-                document.getPageCount(),
-                document.getChunkCount(),
-                document.getFileSize(),
-                document.getUploadedAt()
-        );
+    private String guessImageMimeType(String lowerName) {
+        if (lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg")) return "image/jpeg";
+        if (lowerName.endsWith(".webp")) return "image/webp";
+        return "image/png";
     }
 
     private void addChunksForPage(List<org.springframework.ai.document.Document> aiDocuments,
@@ -248,6 +357,7 @@ public class PdfIngestionService {
             String chunkText = chunks.get(cIdx);
             Map<String, Object> metadata = new HashMap<>();
             metadata.put("userId", userId.toString());
+            metadata.put("sourceType", "PDF");
             metadata.put("docId", docId);
             metadata.put("fileName", fileName);
             metadata.put("pageNumber", pageNumber);
@@ -256,4 +366,6 @@ public class PdfIngestionService {
             aiDocuments.add(new org.springframework.ai.document.Document(chunkText, metadata));
         }
     }
+
+    private record OcrOutcome(String text, boolean usedOnline, boolean usedOffline, boolean fallbackToOffline, Boolean visionAvailable) {}
 }

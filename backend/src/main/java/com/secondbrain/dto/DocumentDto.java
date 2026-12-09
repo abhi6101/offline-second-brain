@@ -9,6 +9,7 @@ public class DocumentDto {
     private int chunkCount;
     private long fileSize;
     private LocalDateTime uploadedAt;
+    private String extractionMethod;
 
     public DocumentDto() {}
     public DocumentDto(String id, String fileName, int pageCount, int chunkCount, long fileSize, LocalDateTime uploadedAt) {
@@ -37,4 +38,7 @@ public class DocumentDto {
 
     public LocalDateTime getUploadedAt() { return uploadedAt; }
     public void setUploadedAt(LocalDateTime uploadedAt) { this.uploadedAt = uploadedAt; }
+
+    public String getExtractionMethod() { return extractionMethod; }
+    public void setExtractionMethod(String extractionMethod) { this.extractionMethod = extractionMethod; }
 }

@@ -14,6 +14,10 @@ public class QueryResponse {
     private String studyMode;
     private String threadId;
     private String threadTitle;
+    private String resolvedMode;
+    private boolean autoFallbackUsed;
+    private String offlineNote;
+    private boolean onlineApiKeyConfigured;
 
     public QueryResponse() {}
     public QueryResponse(String queryId, String answer, List<CitationDto> citations, double retrievalMs, double generationMs) {
@@ -64,4 +68,16 @@ public class QueryResponse {
 
     public String getThreadTitle() { return threadTitle; }
     public void setThreadTitle(String threadTitle) { this.threadTitle = threadTitle; }
+
+    public String getResolvedMode() { return resolvedMode; }
+    public void setResolvedMode(String resolvedMode) { this.resolvedMode = resolvedMode; }
+
+    public boolean isAutoFallbackUsed() { return autoFallbackUsed; }
+    public void setAutoFallbackUsed(boolean autoFallbackUsed) { this.autoFallbackUsed = autoFallbackUsed; }
+
+    public String getOfflineNote() { return offlineNote; }
+    public void setOfflineNote(String offlineNote) { this.offlineNote = offlineNote; }
+
+    public boolean isOnlineApiKeyConfigured() { return onlineApiKeyConfigured; }
+    public void setOnlineApiKeyConfigured(boolean onlineApiKeyConfigured) { this.onlineApiKeyConfigured = onlineApiKeyConfigured; }
 }

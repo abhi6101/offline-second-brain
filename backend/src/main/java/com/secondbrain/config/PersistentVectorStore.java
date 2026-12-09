@@ -96,6 +96,81 @@ public class PersistentVectorStore extends SimpleVectorStore {
         }
     }
 
+    public synchronized void deleteByThreadId(String threadId) {
+        if (threadId == null || threadId.isBlank()) return;
+        List<String> idsToDelete = new ArrayList<>();
+        for (Map.Entry<String, SimpleVectorStoreContent> entry : this.store.entrySet()) {
+            Map<String, Object> meta = entry.getValue().getMetadata();
+            if (meta != null && threadId.equals(String.valueOf(meta.get("threadId")))) {
+                idsToDelete.add(entry.getKey());
+            }
+        }
+        if (!idsToDelete.isEmpty()) {
+            super.delete(idsToDelete);
+            persistToDisk();
+            logger.info("Deleted and purged {} CHAT vector chunks for threadId: {}", idsToDelete.size(), threadId);
+        }
+    }
+
+    public synchronized void deleteChatByUserId(Long userId) {
+        if (userId == null) return;
+        String uidStr = userId.toString();
+        List<String> idsToDelete = new ArrayList<>();
+        for (Map.Entry<String, SimpleVectorStoreContent> entry : this.store.entrySet()) {
+            Map<String, Object> meta = entry.getValue().getMetadata();
+            if (meta != null
+                    && uidStr.equals(String.valueOf(meta.get("userId")))
+                    && "CHAT".equalsIgnoreCase(String.valueOf(meta.get("sourceType")))) {
+                idsToDelete.add(entry.getKey());
+            }
+        }
+        if (!idsToDelete.isEmpty()) {
+            super.delete(idsToDelete);
+            persistToDisk();
+            logger.info("Deleted and purged {} CHAT vector chunks for userId: {}", idsToDelete.size(), userId);
+        }
+    }
+
+    public synchronized void indexChatTurn(Long userId,
+                                            String threadId,
+                                            String threadTitle,
+                                            String queryId,
+                                            String query,
+                                            String answer) {
+        if (userId == null || query == null || query.isBlank() || answer == null || answer.isBlank()) {
+            return;
+        }
+
+        String trimmedAnswer = answer.trim();
+        if (trimmedAnswer.length() > 1500) {
+            trimmedAnswer = trimmedAnswer.substring(0, 1500) + "...";
+        }
+        String chunkText = "Question: " + query.trim() + "\nAnswer: " + trimmedAnswer;
+
+        String docKey = "chat_" + (queryId != null && !queryId.isBlank() ? queryId : UUID.randomUUID().toString());
+        if (this.store.containsKey(docKey)) {
+            return; // already indexed
+        }
+
+        Map<String, Object> metadata = new HashMap<>();
+        metadata.put("userId", userId.toString());
+        metadata.put("sourceType", "CHAT");
+        metadata.put("threadId", threadId != null ? threadId : "");
+        metadata.put("docId", "chat:" + (threadId != null ? threadId : docKey));
+        metadata.put("fileName", (threadTitle != null && !threadTitle.isBlank()) ? threadTitle : "Earlier Chat");
+        metadata.put("pageNumber", 0);
+        metadata.put("queryId", queryId != null ? queryId : "");
+
+        Document chatDoc = new Document(docKey, chunkText, metadata);
+        try {
+            super.add(List.of(chatDoc));
+            persistToDisk();
+            logger.info("Indexed OFFLINE CHAT turn {} (thread={}) into persistent vector store", docKey, threadId);
+        } catch (Exception e) {
+            logger.warn("Failed to index chat turn {} into vector store: {}", docKey, e.getMessage());
+        }
+    }
+
     private static final Pattern TOKEN_PATTERN = Pattern.compile("[a-z0-9_+.#-]+");
     private static final Set<String> STOP_WORDS = Set.of(
             "a", "an", "the", "is", "are", "was", "were", "be", "been", "being",

@@ -2,6 +2,7 @@ package com.secondbrain.controller;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.secondbrain.config.PersistentVectorStore;
 import com.secondbrain.dto.CitationDto;
 import com.secondbrain.dto.FeedbackRequest;
 import com.secondbrain.dto.QueryRequest;
@@ -34,16 +35,19 @@ public class QueryController {
     private final GroundedGenerationService groundedGenerationService;
     private final QueryLogRepository queryLogRepository;
     private final ChatThreadRepository chatThreadRepository;
+    private final PersistentVectorStore persistentVectorStore;
     private final ObjectMapper objectMapper;
 
     public QueryController(RetrievalService retrievalService,
             GroundedGenerationService groundedGenerationService,
             QueryLogRepository queryLogRepository,
-            ChatThreadRepository chatThreadRepository) {
+            ChatThreadRepository chatThreadRepository,
+            PersistentVectorStore persistentVectorStore) {
         this.retrievalService = retrievalService;
         this.groundedGenerationService = groundedGenerationService;
         this.queryLogRepository = queryLogRepository;
         this.chatThreadRepository = chatThreadRepository;
+        this.persistentVectorStore = persistentVectorStore;
         this.objectMapper = new ObjectMapper();
     }
 
@@ -86,8 +90,14 @@ public class QueryController {
         return item;
     }
 
+    private String normalizeMode(String mode) {
+        if ("ONLINE".equalsIgnoreCase(mode)) return "ONLINE";
+        if ("AUTO".equalsIgnoreCase(mode)) return "AUTO";
+        return "OFFLINE";
+    }
+
     private ChatThread resolveOrCreateThread(Long userId, QueryRequest request) {
-        String reqMode = "ONLINE".equalsIgnoreCase(request.getMode()) ? "ONLINE" : "OFFLINE";
+        String reqMode = normalizeMode(request.getMode());
         ChatThread thread = null;
         if (request.getThreadId() != null && !request.getThreadId().isBlank()) {
             thread = chatThreadRepository.findByIdAndUserId(request.getThreadId(), userId).orElse(null);
@@ -163,7 +173,8 @@ public class QueryController {
                 chunks,
                 recentTurns,
                 retrievalMs,
-                request.getStudyMode());
+                request.getStudyMode(),
+                request);
         response.setThreadId(thread.getId());
         response.setThreadTitle(thread.getTitle());
 
@@ -219,6 +230,23 @@ public class QueryController {
 
         log.setFeedback(request.getFeedback());
         queryLogRepository.save(log);
+
+        if (request.getFeedback() == 1 && !log.isRefused()) {
+            String tId = log.getThreadId();
+            String tTitle = null;
+            if (tId != null && !tId.isBlank()) {
+                tTitle = chatThreadRepository.findByIdAndUserId(tId, userPrincipal.getId())
+                        .map(ChatThread::getTitle)
+                        .orElse(null);
+            }
+            persistentVectorStore.indexChatTurn(
+                    userPrincipal.getId(),
+                    tId,
+                    tTitle,
+                    log.getId(),
+                    log.getQueryText(),
+                    log.getResponseText());
+        }
 
         return ResponseEntity.ok(Map.of("status", "ok"));
     }
@@ -414,6 +442,20 @@ public class QueryController {
         }
         if (updates.containsKey("pinned") && updates.get("pinned") instanceof Boolean isPinned) {
             thread.setPinned(isPinned);
+            if (isPinned && !"ONLINE".equalsIgnoreCase(thread.getMode())) {
+                List<QueryLog> turns = queryLogRepository.findByUserIdAndThreadIdOrderByCreatedAtAsc(userId, thread.getId());
+                for (QueryLog turn : turns) {
+                    if (!turn.isRefused()) {
+                        persistentVectorStore.indexChatTurn(
+                                userId,
+                                thread.getId(),
+                                thread.getTitle(),
+                                turn.getId(),
+                                turn.getQueryText(),
+                                turn.getResponseText());
+                    }
+                }
+            }
         }
         chatThreadRepository.save(thread);
 
@@ -438,6 +480,7 @@ public class QueryController {
         } else {
             queryLogRepository.deleteByIdAndUserId(threadId, userId);
         }
+        persistentVectorStore.deleteByThreadId(threadId);
         return ResponseEntity.ok(Map.of("status", "ok", "deletedThreadId", threadId));
     }
 
@@ -447,6 +490,7 @@ public class QueryController {
         Long userId = userPrincipal.getId();
         queryLogRepository.deleteByUserId(userId);
         chatThreadRepository.deleteByUserId(userId);
+        persistentVectorStore.deleteChatByUserId(userId);
         return ResponseEntity.ok(Map.of("status", "ok", "message", "All conversations cleared"));
     }
 
@@ -473,6 +517,7 @@ public class QueryController {
         Long userId = userPrincipal.getId();
         queryLogRepository.deleteByUserId(userId);
         chatThreadRepository.deleteByUserId(userId);
+        persistentVectorStore.deleteChatByUserId(userId);
         return ResponseEntity.ok(Map.of("status", "ok", "message", "Query history cleared"));
     }
 
