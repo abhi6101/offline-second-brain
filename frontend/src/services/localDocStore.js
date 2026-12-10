@@ -1,6 +1,34 @@
-const DB_NAME = 'second_brain_local_db';
+const DB_PREFIX = 'second_brain_local_db';
 const DB_VERSION = 1;
 const STORE_NAME = 'documents';
+
+function getUserScopeKey() {
+  if (typeof window === 'undefined') return 'anon';
+  try {
+    const raw = localStorage.getItem('user');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed?.id != null) return String(parsed.id);
+      if (parsed?.username) return String(parsed.username);
+    }
+  } catch {
+    // ignore parse error
+  }
+  return 'anon';
+}
+
+function getDbName() {
+  return `${DB_PREFIX}_${getUserScopeKey()}`;
+}
+
+export function clearLegacyLocalStore() {
+  if (typeof window === 'undefined' || !window.indexedDB) return;
+  try {
+    window.indexedDB.deleteDatabase(DB_PREFIX);
+  } catch {
+    // ignore
+  }
+}
 
 function openDb() {
   return new Promise((resolve, reject) => {
@@ -8,7 +36,7 @@ function openDb() {
       reject(new Error('IndexedDB is not supported in this browser.'));
       return;
     }
-    const req = window.indexedDB.open(DB_NAME, DB_VERSION);
+    const req = window.indexedDB.open(getDbName(), DB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains(STORE_NAME)) {

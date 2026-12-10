@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import api from '../services/api';
+import { clearLegacyLocalStore } from '../services/localDocStore';
 
 const AuthContext = createContext(null);
 
@@ -44,6 +45,7 @@ export function AuthProvider({ children }) {
     const { token: jwtToken, user: userData } = res.data;
     localStorage.setItem('token', jwtToken);
     localStorage.setItem('user', JSON.stringify(userData));
+    clearLegacyLocalStore();
     setToken(jwtToken);
     setUser(userData);
     return userData;
@@ -54,6 +56,7 @@ export function AuthProvider({ children }) {
     const { token: jwtToken, user: userData } = res.data;
     localStorage.setItem('token', jwtToken);
     localStorage.setItem('user', JSON.stringify(userData));
+    clearLegacyLocalStore();
     setToken(jwtToken);
     setUser(userData);
     return userData;
@@ -62,6 +65,7 @@ export function AuthProvider({ children }) {
   const logout = () => {
     localStorage.removeItem('token');
     localStorage.removeItem('user');
+    clearLegacyLocalStore();
     setToken(null);
     setUser(null);
   };
