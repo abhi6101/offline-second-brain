@@ -434,11 +434,17 @@ export default function AuthModal({ onBackHome, initialMode = 'login' }) {
                 placeholder="Enter your username"
                 icon={User}
                 error={usernameTouched ? formErrors.username : undefined}
-                success={usernameValid && usernameTouched ? 'Username available' : undefined}
+                success={mode === 'signup' && usernameValid && usernameTouched ? 'Username available' : undefined}
                 autoFocus={true}
                 disabled={loading}
                 autoComplete="username"
-                aria-describedby={usernameTouched && formErrors.username ? 'username-error' : usernameValid && usernameTouched ? 'username-success' : undefined}
+                aria-describedby={
+                  usernameTouched && formErrors.username
+                    ? 'username-error'
+                    : mode === 'signup' && usernameValid && usernameTouched
+                    ? 'username-success'
+                    : undefined
+                }
               />
 
               {/* Password Field */}
@@ -451,7 +457,7 @@ export default function AuthModal({ onBackHome, initialMode = 'login' }) {
                 placeholder="••••••••"
                 icon={Lock}
                 error={passwordTouched ? formErrors.password : undefined}
-                success={passwordValid && passwordTouched ? 'Strong password' : undefined}
+                success={mode === 'signup' && passwordValid && passwordTouched ? 'Strong password' : undefined}
                 disabled={loading}
                 autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
                 rightElement={
@@ -464,7 +470,13 @@ export default function AuthModal({ onBackHome, initialMode = 'login' }) {
                     {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
                   </button>
                 }
-                aria-describedby={passwordTouched && formErrors.password ? 'password-error' : passwordValid && passwordTouched ? 'password-success' : undefined}
+                aria-describedby={
+                  passwordTouched && formErrors.password
+                    ? 'password-error'
+                    : mode === 'signup' && passwordValid && passwordTouched
+                    ? 'password-success'
+                    : undefined
+                }
               />
 
               {/* Password Strength (Signup only) */}
