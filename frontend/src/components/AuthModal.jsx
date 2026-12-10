@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { Brain, Lock, User, AlertCircle, ArrowRight } from 'lucide-react';
+import { Brain, Lock, User, AlertCircle, ArrowRight, ArrowLeft, Eye, EyeOff } from 'lucide-react';
 
-export default function AuthModal() {
+export default function AuthModal({ onBackHome }) {
   const [mode, setMode] = useState('login');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -94,13 +95,21 @@ export default function AuthModal() {
             <div className="relative">
               <Lock className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
               <input
-                type="password"
+                type={showPassword ? 'text' : 'password'}
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••"
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl py-2.5 pl-9 pr-3 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-blue-500 transition"
+                className="w-full bg-slate-950 border border-slate-800 rounded-xl py-2.5 pl-9 pr-10 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-blue-500 transition"
               />
+              <button
+                type="button"
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                className="absolute right-3 top-2.5 text-slate-500 hover:text-slate-300 transition"
+              >
+                {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
             </div>
           </div>
 
@@ -118,7 +127,34 @@ export default function AuthModal() {
               </>
             )}
           </button>
+
+          {mode === 'login' && (
+            <button
+              type="button"
+              onClick={() => {
+                setUsername('admin');
+                setPassword('111222');
+                setError('');
+              }}
+              className="w-full py-2 rounded-xl border border-slate-800 bg-slate-950/70 hover:bg-slate-800/70 text-[11px] font-medium text-slate-300 transition"
+            >
+              Fill Demo Credentials
+            </button>
+          )}
         </form>
+
+        {onBackHome && (
+          <div className="pt-1 text-center">
+            <button
+              type="button"
+              onClick={onBackHome}
+              className="inline-flex items-center gap-1.5 text-xs text-slate-400 hover:text-slate-200 transition"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Back to Home</span>
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
