@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Brain,
   ArrowRight,
@@ -19,8 +19,15 @@ import {
   Database,
   Laptop,
   FileText,
+  Sun,
+  Moon,
+  User,
+  LogOut,
+  ChevronDown,
+  LayoutDashboard,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useTheme } from '../context/ThemeContext';
 import { API_BASE_URL } from '../services/api';
 import AntigravityCanvas from './AntigravityCanvas';
 
@@ -28,33 +35,33 @@ const MODE_META = {
   offline: {
     id: 'offline',
     label: 'Offline (Local Ollama)',
-    shortLabel: 'Offline',
     badge: '100% Air-Gapped · Local Ollama',
     latency: '1.4s local',
     model: 'qwen2.5:3b + nomic-embed-text',
-    accentBg: 'bg-[#10B981]/10 border-[#10B981]/30 text-[#047857]',
+    accentBg:
+      'bg-[#10B981]/10 border-[#10B981]/30 text-[#047857] dark:bg-emerald-500/15 dark:border-emerald-500/30 dark:text-emerald-300',
     dotColor: 'bg-[#10B981]',
     modeNote: 'Answered strictly from local embeddings & Ollama on your machine.',
   },
   auto: {
     id: 'auto',
     label: 'Auto (Smart Hybrid)',
-    shortLabel: 'Auto',
     badge: 'Offline-First · Smart Cloud Fallback',
     latency: '1.6s hybrid',
     model: 'Local Ollama → Cloud Fallback',
-    accentBg: 'bg-[#4285F4]/10 border-[#4285F4]/30 text-[#1D4ED8]',
+    accentBg:
+      'bg-[#4285F4]/10 border-[#4285F4]/30 text-[#1D4ED8] dark:bg-blue-500/15 dark:border-blue-500/30 dark:text-blue-300',
     dotColor: 'bg-[#4285F4]',
     modeNote: 'Checked local & server notes first; enriched only gaps via cloud.',
   },
   online: {
     id: 'online',
     label: 'Online (Cloud)',
-    shortLabel: 'Online',
     badge: 'User API Key · Cloud Vision & LLM',
     latency: '0.7s cloud',
     model: 'OpenAI-Compatible Endpoint',
-    accentBg: 'bg-[#8B5CF6]/10 border-[#8B5CF6]/30 text-[#6D28D9]',
+    accentBg:
+      'bg-[#8B5CF6]/10 border-[#8B5CF6]/30 text-[#6D28D9] dark:bg-violet-500/15 dark:border-violet-500/30 dark:text-violet-300',
     dotColor: 'bg-[#8B5CF6]',
     modeNote: 'Synthesized via your configured cloud API key with retrieved context.',
   },
@@ -163,15 +170,17 @@ const SAMPLE_PROMPTS = [
 ];
 
 export default function LandingPage({ onNavigate }) {
-  const { isAuthenticated, token } = useAuth();
+  const { isAuthenticated, user, isAdmin, logout } = useAuth();
+  const { theme, toggleTheme } = useTheme();
   const [selectedMode, setSelectedMode] = useState('offline');
   const [selectedPromptId, setSelectedPromptId] = useState('resume');
   const [activeCitationId, setActiveCitationId] = useState('cit-1');
   const [isAnimatingPreview, setIsAnimatingPreview] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [healthStatus, setHealthStatus] = useState('checking'); // 'checking' | 'online' | 'standby'
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [healthStatus, setHealthStatus] = useState('checking');
+  const profileMenuRef = useRef(null);
 
-  const hasValidToken = isAuthenticated || Boolean(token || localStorage.getItem('token'));
   const activeModeMeta = MODE_META[selectedMode];
   const activePrompt = SAMPLE_PROMPTS.find((p) => p.id === selectedPromptId) || SAMPLE_PROMPTS[0];
   const activeCitation =
@@ -183,11 +192,7 @@ export default function LandingPage({ onNavigate }) {
 
     fetch(`${API_BASE_URL}/api/health`, { signal: controller.signal })
       .then((res) => {
-        if (res.ok) {
-          setHealthStatus('online');
-        } else {
-          setHealthStatus('standby');
-        }
+        setHealthStatus(res.ok ? 'online' : 'standby');
       })
       .catch(() => {
         setHealthStatus('standby');
@@ -200,6 +205,16 @@ export default function LandingPage({ onNavigate }) {
       clearTimeout(timer);
       controller.abort();
     };
+  }, []);
+
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (profileMenuRef.current && !profileMenuRef.current.contains(e.target)) {
+        setProfileMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
   const triggerPreviewTransition = (nextMode, nextPromptId) => {
@@ -224,17 +239,38 @@ export default function LandingPage({ onNavigate }) {
     }
   };
 
+  const handleSignOut = () => {
+    setProfileMenuOpen(false);
+    setMobileMenuOpen(false);
+    logout();
+  };
+
   const healthBadge =
     healthStatus === 'online'
-      ? { dot: 'bg-[#10B981]', text: 'API Online', style: 'text-[#047857] bg-[#10B981]/10 border-[#10B981]/25' }
+      ? {
+          dot: 'bg-[#10B981]',
+          text: 'API Online',
+          style:
+            'text-[#047857] bg-[#10B981]/10 border-[#10B981]/25 dark:text-emerald-300 dark:bg-emerald-500/15 dark:border-emerald-500/30',
+        }
       : healthStatus === 'checking'
-      ? { dot: 'bg-[#F59E0B] animate-pulse', text: 'Checking API', style: 'text-[#B45309] bg-[#F59E0B]/10 border-[#F59E0B]/25' }
-      : { dot: 'bg-[#94A3B8]', text: 'API Standby', style: 'text-[#334155] bg-[#F8FAFC] border-[#E2E8F0]' };
+      ? {
+          dot: 'bg-[#F59E0B] animate-pulse',
+          text: 'Checking API',
+          style:
+            'text-[#B45309] bg-[#F59E0B]/10 border-[#F59E0B]/25 dark:text-amber-300 dark:bg-amber-500/15 dark:border-amber-500/30',
+        }
+      : {
+          dot: 'bg-[#94A3B8]',
+          text: 'API Standby',
+          style:
+            'text-[#334155] bg-[#F8FAFC] border-[#E2E8F0] dark:text-slate-300 dark:bg-slate-800 dark:border-slate-700',
+        };
 
   return (
-    <div className="min-h-screen bg-[#FFFFFF] text-[#0F172A] antialiased selection:bg-[#4285F4] selection:text-[#FFFFFF]">
+    <div className="min-h-screen bg-[#FFFFFF] dark:bg-[#090D16] text-[#0F172A] dark:text-slate-100 antialiased selection:bg-[#4285F4] selection:text-[#FFFFFF] transition-colors duration-200">
       {/* Section 1: Sticky Glass Navbar */}
-      <header className="sticky top-0 z-50 border-b border-[#E2E8F0]/80 bg-[#FFFFFF]/85 backdrop-blur-md">
+      <header className="sticky top-0 z-50 border-b border-[#E2E8F0]/90 dark:border-slate-800/90 bg-[#FFFFFF]/85 dark:bg-slate-950/85 backdrop-blur-md">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6">
           <div className="flex items-center gap-3">
             <a
@@ -245,10 +281,10 @@ export default function LandingPage({ onNavigate }) {
               }}
               className="flex items-center gap-2.5 group"
             >
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] text-[#4285F4] shadow-xs transition-transform duration-200 group-hover:scale-105">
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#E2E8F0] dark:border-slate-800 bg-[#F8FAFC] dark:bg-slate-900 text-[#4285F4] shadow-xs transition-transform duration-200 group-hover:scale-105">
                 <Brain className="h-5 w-5" />
               </div>
-              <span className="font-display text-base font-bold tracking-tight text-[#0F172A]">
+              <span className="font-display text-base font-bold tracking-tight text-[#0F172A] dark:text-slate-100">
                 Second Brain
               </span>
             </a>
@@ -262,52 +298,139 @@ export default function LandingPage({ onNavigate }) {
             </span>
           </div>
 
-          <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-[#334155]">
+          <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-[#334155] dark:text-slate-300">
             <a
               href="#features"
               onClick={(e) => handleNavClick(e, 'features')}
-              className="hover:text-[#0F172A] transition-colors"
+              className="hover:text-[#0F172A] dark:hover:text-slate-100 transition-colors"
             >
               Features
             </a>
             <a
               href="#modes"
               onClick={(e) => handleNavClick(e, 'modes')}
-              className="hover:text-[#0F172A] transition-colors"
+              className="hover:text-[#0F172A] dark:hover:text-slate-100 transition-colors"
             >
               Modes
             </a>
             <a
               href="#storage"
               onClick={(e) => handleNavClick(e, 'storage')}
-              className="hover:text-[#0F172A] transition-colors"
+              className="hover:text-[#0F172A] dark:hover:text-slate-100 transition-colors"
             >
               Dual Storage
             </a>
             <a
               href="#how-it-works"
               onClick={(e) => handleNavClick(e, 'how-it-works')}
-              className="hover:text-[#0F172A] transition-colors"
+              className="hover:text-[#0F172A] dark:hover:text-slate-100 transition-colors"
             >
               How It Works
             </a>
           </nav>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2">
+            {/* Global Theme Toggle */}
             <button
               type="button"
-              onClick={() => onNavigate(hasValidToken ? '/app' : '/login')}
-              className="inline-flex items-center gap-2 rounded-full bg-[#0F172A] px-4 py-2 text-xs sm:text-sm font-semibold text-[#FFFFFF] shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#1E293B] hover:shadow-md"
+              onClick={toggleTheme}
+              aria-label={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+              title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#E2E8F0] dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-[#334155] dark:text-slate-200 hover:bg-[#F1F5F9] dark:hover:bg-slate-800 transition"
             >
-              <span>{hasValidToken ? 'Open Workspace' : 'Get Started'}</span>
-              <ArrowRight className="h-3.5 w-3.5" />
+              {theme === 'dark' ? (
+                <>
+                  <Sun className="h-3.5 w-3.5 text-amber-400" />
+                  <span className="hidden lg:inline">Light</span>
+                </>
+              ) : (
+                <>
+                  <Moon className="h-3.5 w-3.5 text-[#4285F4]" />
+                  <span className="hidden lg:inline">Dark</span>
+                </>
+              )}
             </button>
+
+            {isAuthenticated && user ? (
+              <div className="relative" ref={profileMenuRef}>
+                <button
+                  type="button"
+                  onClick={() => setProfileMenuOpen((prev) => !prev)}
+                  className="inline-flex items-center gap-2 rounded-full border border-[#E2E8F0] dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-900 px-3 py-1.5 text-xs font-semibold text-[#0F172A] dark:text-slate-100 hover:border-[#4285F4]/50 transition"
+                >
+                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#4285F4]/15 text-[#4285F4]">
+                    <User className="h-3 w-3" />
+                  </span>
+                  <span className="max-w-[110px] truncate">
+                    {user.displayName || user.username}
+                  </span>
+                  {isAdmin && (
+                    <span className="hidden sm:inline-flex items-center rounded bg-[#8B5CF6]/15 px-1.5 py-0.5 font-mono text-[9px] font-bold text-[#6D28D9] dark:text-violet-300">
+                      ADMIN
+                    </span>
+                  )}
+                  <ChevronDown className="h-3.5 w-3.5 text-[#475569] dark:text-slate-400" />
+                </button>
+
+                {profileMenuOpen && (
+                  <div className="absolute right-0 mt-2 w-52 rounded-2xl border border-[#E2E8F0] dark:border-slate-800 bg-[#FFFFFF] dark:bg-slate-900 p-1.5 shadow-xl">
+                    <div className="border-b border-[#E2E8F0] dark:border-slate-800 px-3 py-2">
+                      <div className="text-xs font-semibold text-[#0F172A] dark:text-slate-100 truncate">
+                        {user.displayName || user.username}
+                      </div>
+                      <div className="font-mono text-[10px] text-[#334155] dark:text-slate-400">
+                        @{user.username}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProfileMenuOpen(false);
+                        onNavigate('/app');
+                      }}
+                      className="mt-1 flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold text-[#0F172A] dark:text-slate-100 hover:bg-[#F8FAFC] dark:hover:bg-slate-800 transition"
+                    >
+                      <LayoutDashboard className="h-3.5 w-3.5 text-[#4285F4]" />
+                      <span>Open Workspace</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleSignOut}
+                      className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 transition"
+                    >
+                      <LogOut className="h-3.5 w-3.5" />
+                      <span>Sign Out</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => onNavigate('/login?mode=login')}
+                  className="hidden sm:inline-flex items-center rounded-full border border-[#E2E8F0] dark:border-slate-700 bg-[#FFFFFF] dark:bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-[#0F172A] dark:text-slate-100 hover:bg-[#F8FAFC] dark:hover:bg-slate-800 transition"
+                >
+                  Sign In
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('/login?mode=signup')}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#4285F4] px-4 py-1.5 text-xs sm:text-sm font-semibold text-[#FFFFFF] shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#3367D6]"
+                >
+                  <span>Sign Up</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
 
             <button
               type="button"
               onClick={() => setMobileMenuOpen((prev) => !prev)}
               aria-label="Toggle navigation menu"
-              className="inline-flex md:hidden items-center justify-center rounded-lg border border-[#E2E8F0] p-2 text-[#334155] hover:bg-[#F8FAFC]"
+              className="inline-flex md:hidden items-center justify-center rounded-lg border border-[#E2E8F0] dark:border-slate-700 p-2 text-[#334155] dark:text-slate-300 hover:bg-[#F8FAFC] dark:hover:bg-slate-800"
             >
               {mobileMenuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
             </button>
@@ -315,35 +438,47 @@ export default function LandingPage({ onNavigate }) {
         </div>
 
         {mobileMenuOpen && (
-          <div className="md:hidden border-t border-[#E2E8F0] bg-[#FFFFFF] px-4 py-3 space-y-2 text-sm font-medium text-[#334155]">
+          <div className="md:hidden border-t border-[#E2E8F0] dark:border-slate-800 bg-[#FFFFFF] dark:bg-slate-950 px-4 py-3 space-y-2 text-sm font-medium text-[#334155] dark:text-slate-300">
             <a
               href="#features"
               onClick={(e) => handleNavClick(e, 'features')}
-              className="block py-1.5 hover:text-[#0F172A]"
+              className="block py-1.5 hover:text-[#0F172A] dark:hover:text-slate-100"
             >
               Features
             </a>
             <a
               href="#modes"
               onClick={(e) => handleNavClick(e, 'modes')}
-              className="block py-1.5 hover:text-[#0F172A]"
+              className="block py-1.5 hover:text-[#0F172A] dark:hover:text-slate-100"
             >
               Modes
             </a>
             <a
               href="#storage"
               onClick={(e) => handleNavClick(e, 'storage')}
-              className="block py-1.5 hover:text-[#0F172A]"
+              className="block py-1.5 hover:text-[#0F172A] dark:hover:text-slate-100"
             >
               Dual Storage
             </a>
             <a
               href="#how-it-works"
               onClick={(e) => handleNavClick(e, 'how-it-works')}
-              className="block py-1.5 hover:text-[#0F172A]"
+              className="block py-1.5 hover:text-[#0F172A] dark:hover:text-slate-100"
             >
               How It Works
             </a>
+            {!isAuthenticated && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onNavigate('/login?mode=login');
+                }}
+                className="block w-full text-left py-1.5 font-semibold text-[#4285F4]"
+              >
+                Sign In
+              </button>
+            )}
           </div>
         )}
       </header>
@@ -351,22 +486,22 @@ export default function LandingPage({ onNavigate }) {
       {/* Section 2: Antigravity Floating-Particle Hero */}
       <section
         id="top"
-        className="relative flex min-h-[calc(100vh-4rem)] items-center justify-center overflow-hidden border-b border-[#E2E8F0] bg-[#FFFFFF]"
+        className="relative flex min-h-[calc(100vh-4rem)] items-center justify-center overflow-hidden border-b border-[#E2E8F0] dark:border-slate-800 bg-[#FFFFFF] dark:bg-[#090D16]"
       >
         <AntigravityCanvas />
 
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(255,255,255,0.9)_0%,rgba(255,255,255,0.48)_55%,rgba(248,250,252,0.84)_100%)]"
+          className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(255,255,255,0.9)_0%,rgba(255,255,255,0.48)_55%,rgba(248,250,252,0.84)_100%)] dark:bg-[radial-gradient(circle_at_center,rgba(9,13,22,0.88)_0%,rgba(9,13,22,0.52)_55%,rgba(15,23,42,0.86)_100%)]"
         />
 
         <div className="relative z-10 mx-auto max-w-4xl px-4 py-16 text-center sm:px-6 sm:py-24">
-          <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-1.5 font-mono text-[11px] font-semibold tracking-wider text-[#334155] shadow-xs">
+          <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-[#E2E8F0] dark:border-slate-800 bg-[#F8FAFC] dark:bg-slate-900 px-3.5 py-1.5 font-mono text-[11px] font-semibold tracking-wider text-[#334155] dark:text-slate-300 shadow-xs">
             <span className="h-2 w-2 rounded-full bg-[#10B981] animate-pulse" />
             <span>OFFLINE-FIRST HYBRID RAG WORKSPACE</span>
           </div>
 
-          <h1 className="font-display text-4xl font-extrabold tracking-tight text-[#0F172A] sm:text-6xl lg:text-[64px] lg:leading-[1.08]">
+          <h1 className="font-display text-4xl font-extrabold tracking-tight text-[#0F172A] dark:text-slate-100 sm:text-6xl lg:text-[64px] lg:leading-[1.08]">
             Your study notes, grounded.
             <br />
             <span className="bg-gradient-to-r from-[#4285F4] via-[#8B5CF6] to-[#10B981] bg-clip-text text-transparent">
@@ -374,7 +509,7 @@ export default function LandingPage({ onNavigate }) {
             </span>
           </h1>
 
-          <p className="mx-auto mt-6 max-w-2xl text-base leading-relaxed text-[#334155] sm:text-lg">
+          <p className="mx-auto mt-6 max-w-2xl text-base leading-relaxed text-[#334155] dark:text-slate-300 sm:text-lg">
             Upload typed PDFs, scanned handouts, and handwritten pages. Query across your browser
             IndexedDB and server vault with local Ollama models, smart online fallback, and
             clickable page-level citations.
@@ -383,36 +518,36 @@ export default function LandingPage({ onNavigate }) {
           <div className="mt-9 flex flex-wrap items-center justify-center gap-3.5">
             <button
               type="button"
-              onClick={() => onNavigate('/login')}
+              onClick={() => onNavigate(isAuthenticated ? '/app' : '/login?mode=signup')}
               className="inline-flex items-center gap-2 rounded-full bg-[#4285F4] px-7 py-3.5 text-sm font-semibold text-[#FFFFFF] shadow-md shadow-[#4285F4]/25 transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#3367D6] hover:shadow-lg"
             >
-              <span>Launch Second Brain</span>
+              <span>{isAuthenticated ? 'Open Workspace' : 'Launch Second Brain'}</span>
               <ArrowRight className="h-4 w-4" />
             </button>
 
             <a
               href="#modes"
               onClick={(e) => handleNavClick(e, 'modes')}
-              className="inline-flex items-center gap-2 rounded-full border border-[#E2E8F0] bg-[#FFFFFF] px-7 py-3.5 text-sm font-semibold text-[#0F172A] shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:border-[#CBD5E1] hover:bg-[#F8FAFC]"
+              className="inline-flex items-center gap-2 rounded-full border border-[#E2E8F0] dark:border-slate-700 bg-[#FFFFFF] dark:bg-slate-900 px-7 py-3.5 text-sm font-semibold text-[#0F172A] dark:text-slate-100 shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:border-[#CBD5E1] dark:hover:border-slate-600 hover:bg-[#F8FAFC] dark:hover:bg-slate-800"
             >
               <span>Try Interactive Preview</span>
             </a>
           </div>
 
-          <div className="mt-12 flex flex-wrap items-center justify-center gap-x-3 gap-y-2 font-mono text-xs text-[#334155]">
-            <span className="rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-1">
+          <div className="mt-12 flex flex-wrap items-center justify-center gap-x-3 gap-y-2 font-mono text-xs text-[#334155] dark:text-slate-400">
+            <span className="rounded-md border border-[#E2E8F0] dark:border-slate-800 bg-[#F8FAFC] dark:bg-slate-900 px-2.5 py-1">
               Ollama qwen2.5:3b
             </span>
-            <span className="text-[#CBD5E1]">·</span>
-            <span className="rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-1">
+            <span className="text-[#CBD5E1] dark:text-slate-700">·</span>
+            <span className="rounded-md border border-[#E2E8F0] dark:border-slate-800 bg-[#F8FAFC] dark:bg-slate-900 px-2.5 py-1">
               nomic-embed-text
             </span>
-            <span className="text-[#CBD5E1]">·</span>
-            <span className="rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-1">
+            <span className="text-[#CBD5E1] dark:text-slate-700">·</span>
+            <span className="rounded-md border border-[#E2E8F0] dark:border-slate-800 bg-[#F8FAFC] dark:bg-slate-900 px-2.5 py-1">
               Hybrid RAG
             </span>
-            <span className="text-[#CBD5E1]">·</span>
-            <span className="rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-1">
+            <span className="text-[#CBD5E1] dark:text-slate-700">·</span>
+            <span className="rounded-md border border-[#E2E8F0] dark:border-slate-800 bg-[#F8FAFC] dark:bg-slate-900 px-2.5 py-1">
               IndexedDB + Cloud
             </span>
           </div>
@@ -420,16 +555,19 @@ export default function LandingPage({ onNavigate }) {
       </section>
 
       {/* Section 3: Interactive Sample RAG Preview & Mode Switcher */}
-      <section id="modes" className="border-b border-[#E2E8F0] bg-[#F8FAFC] py-16 sm:py-24">
+      <section
+        id="modes"
+        className="border-b border-[#E2E8F0] dark:border-slate-800 bg-[#F8FAFC] dark:bg-slate-950 py-16 sm:py-24"
+      >
         <div className="mx-auto max-w-5xl px-4 sm:px-6">
           <div className="mx-auto max-w-2xl text-center">
             <span className="font-mono text-xs font-semibold uppercase tracking-widest text-[#4285F4]">
               Interactive RAG Preview · No Login Required
             </span>
-            <h2 className="font-display mt-3 text-3xl font-bold tracking-tight text-[#0F172A] sm:text-4xl">
+            <h2 className="font-display mt-3 text-3xl font-bold tracking-tight text-[#0F172A] dark:text-slate-100 sm:text-4xl">
               Test how grounded answers &amp; modes behave.
             </h2>
-            <p className="mt-3 text-sm sm:text-base text-[#334155]">
+            <p className="mt-3 text-sm sm:text-base text-[#334155] dark:text-slate-300">
               Pick a sample prompt and switch between Offline, Auto, and Online modes to inspect
               live latency, privacy, and clickable Server vs Local citations.
             </p>
@@ -437,14 +575,14 @@ export default function LandingPage({ onNavigate }) {
 
           {/* 3-Tab Mode Selector */}
           <div className="mt-9 flex justify-center">
-            <div className="inline-flex flex-wrap justify-center gap-2 rounded-2xl border border-[#E2E8F0] bg-[#FFFFFF] p-1.5 shadow-xs">
+            <div className="inline-flex flex-wrap justify-center gap-2 rounded-2xl border border-[#E2E8F0] dark:border-slate-800 bg-[#FFFFFF] dark:bg-slate-900 p-1.5 shadow-xs">
               <button
                 type="button"
                 onClick={() => triggerPreviewTransition('offline', null)}
                 className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-semibold transition-all ${
                   selectedMode === 'offline'
-                    ? 'bg-[#10B981]/12 text-[#047857] ring-1 ring-[#10B981]/30'
-                    : 'text-[#334155] hover:bg-[#F8FAFC] hover:text-[#0F172A]'
+                    ? 'bg-[#10B981]/12 text-[#047857] dark:bg-emerald-500/20 dark:text-emerald-300 ring-1 ring-[#10B981]/30'
+                    : 'text-[#334155] dark:text-slate-300 hover:bg-[#F8FAFC] dark:hover:bg-slate-800'
                 }`}
               >
                 <Cpu className="h-4 w-4 text-[#10B981]" />
@@ -456,8 +594,8 @@ export default function LandingPage({ onNavigate }) {
                 onClick={() => triggerPreviewTransition('auto', null)}
                 className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-semibold transition-all ${
                   selectedMode === 'auto'
-                    ? 'bg-[#4285F4]/12 text-[#1D4ED8] ring-1 ring-[#4285F4]/30'
-                    : 'text-[#334155] hover:bg-[#F8FAFC] hover:text-[#0F172A]'
+                    ? 'bg-[#4285F4]/12 text-[#1D4ED8] dark:bg-blue-500/20 dark:text-blue-300 ring-1 ring-[#4285F4]/30'
+                    : 'text-[#334155] dark:text-slate-300 hover:bg-[#F8FAFC] dark:hover:bg-slate-800'
                 }`}
               >
                 <Sparkles className="h-4 w-4 text-[#4285F4]" />
@@ -469,8 +607,8 @@ export default function LandingPage({ onNavigate }) {
                 onClick={() => triggerPreviewTransition('online', null)}
                 className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-semibold transition-all ${
                   selectedMode === 'online'
-                    ? 'bg-[#8B5CF6]/12 text-[#6D28D9] ring-1 ring-[#8B5CF6]/30'
-                    : 'text-[#334155] hover:bg-[#F8FAFC] hover:text-[#0F172A]'
+                    ? 'bg-[#8B5CF6]/12 text-[#6D28D9] dark:bg-violet-500/20 dark:text-violet-300 ring-1 ring-[#8B5CF6]/30'
+                    : 'text-[#334155] dark:text-slate-300 hover:bg-[#F8FAFC] dark:hover:bg-slate-800'
                 }`}
               >
                 <Cloud className="h-4 w-4 text-[#8B5CF6]" />
@@ -490,8 +628,8 @@ export default function LandingPage({ onNavigate }) {
                   onClick={() => triggerPreviewTransition(null, prompt.id)}
                   className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium transition-all ${
                     isActive
-                      ? 'border-[#0F172A] bg-[#0F172A] text-[#FFFFFF] shadow-xs'
-                      : 'border-[#E2E8F0] bg-[#FFFFFF] text-[#334155] hover:border-[#CBD5E1] hover:text-[#0F172A]'
+                      ? 'border-[#0F172A] bg-[#0F172A] text-[#FFFFFF] dark:border-blue-500 dark:bg-blue-600 shadow-xs'
+                      : 'border-[#E2E8F0] dark:border-slate-700 bg-[#FFFFFF] dark:bg-slate-900 text-[#334155] dark:text-slate-300 hover:border-[#CBD5E1] dark:hover:border-slate-600'
                   }`}
                 >
                   <span className="font-mono text-[10px] opacity-75">0{index + 1}</span>
@@ -502,8 +640,8 @@ export default function LandingPage({ onNavigate }) {
           </div>
 
           {/* Interactive Grounded Q&A Preview Card */}
-          <div className="spring-card mt-6 rounded-2xl border border-[#E2E8F0] bg-[#FFFFFF] p-5 sm:p-8 shadow-sm">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2E8F0] pb-4">
+          <div className="spring-card mt-6 rounded-2xl border border-[#E2E8F0] dark:border-slate-800 bg-[#FFFFFF] dark:bg-slate-900 p-5 sm:p-8 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2E8F0] dark:border-slate-800 pb-4">
               <div className="flex items-center gap-2.5">
                 <span
                   className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-mono text-[11px] font-semibold ${activeModeMeta.accentBg}`}
@@ -513,12 +651,12 @@ export default function LandingPage({ onNavigate }) {
                 </span>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2 font-mono text-xs text-[#334155]">
-                <span className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-1">
+              <div className="flex flex-wrap items-center gap-2 font-mono text-xs text-[#334155] dark:text-slate-300">
+                <span className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-800 px-2.5 py-1">
                   <Zap className="h-3 w-3 text-[#F59E0B]" />
                   {activeModeMeta.latency}
                 </span>
-                <span className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-1">
+                <span className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-800 px-2.5 py-1">
                   <ShieldCheck className="h-3 w-3 text-[#10B981]" />
                   {activeModeMeta.model}
                 </span>
@@ -528,7 +666,7 @@ export default function LandingPage({ onNavigate }) {
             <div className="mt-6 space-y-5">
               {/* User Question */}
               <div className="flex justify-end">
-                <div className="max-w-xl rounded-2xl rounded-tr-sm border border-[#E2E8F0] bg-[#F8FAFC] px-4 py-3 text-sm font-medium text-[#0F172A]">
+                <div className="max-w-xl rounded-2xl rounded-tr-sm border border-[#E2E8F0] dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-800 px-4 py-3 text-sm font-medium text-[#0F172A] dark:text-slate-100">
                   {activePrompt.question}
                 </div>
               </div>
@@ -539,22 +677,22 @@ export default function LandingPage({ onNavigate }) {
                   isAnimatingPreview ? 'opacity-40 translate-y-1' : 'opacity-100 translate-y-0'
                 }`}
               >
-                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] text-[#4285F4]">
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[#E2E8F0] dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-800 text-[#4285F4]">
                   <Brain className="h-4 w-4" />
                 </div>
                 <div className="flex-1 space-y-4">
                   <div>
-                    <p className="whitespace-pre-line text-sm leading-relaxed text-[#0F172A]">
+                    <p className="whitespace-pre-line text-sm leading-relaxed text-[#0F172A] dark:text-slate-100">
                       {activePrompt.answers[selectedMode]}
                     </p>
-                    <p className="mt-2 font-mono text-[11px] text-[#334155]">
+                    <p className="mt-2 font-mono text-[11px] text-[#334155] dark:text-slate-400">
                       {activeModeMeta.modeNote}
                     </p>
                   </div>
 
                   {/* Clickable Citation Badges with Storage Type + Score */}
                   <div className="flex flex-wrap items-center gap-2 pt-1">
-                    <span className="font-mono text-[11px] uppercase tracking-wider text-[#334155]">
+                    <span className="font-mono text-[11px] uppercase tracking-wider text-[#334155] dark:text-slate-400">
                       Sources (click to inspect):
                     </span>
                     {activePrompt.citations.map((cit) => {
@@ -567,8 +705,8 @@ export default function LandingPage({ onNavigate }) {
                           onClick={() => setActiveCitationId(cit.id)}
                           className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 font-mono text-[11px] font-medium transition-all ${
                             isSelected
-                              ? 'border-[#4285F4] bg-[#4285F4]/10 text-[#0F172A] shadow-xs'
-                              : 'border-[#E2E8F0] bg-[#F8FAFC] text-[#334155] hover:border-[#4285F4]/50'
+                              ? 'border-[#4285F4] bg-[#4285F4]/10 text-[#0F172A] dark:text-slate-100 shadow-xs'
+                              : 'border-[#E2E8F0] dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-800 text-[#334155] dark:text-slate-300 hover:border-[#4285F4]/50'
                           }`}
                         >
                           <Quote className="h-3 w-3 text-[#4285F4]" />
@@ -578,8 +716,8 @@ export default function LandingPage({ onNavigate }) {
                           <span
                             className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
                               isServer
-                                ? 'bg-[#8B5CF6]/12 text-[#6D28D9]'
-                                : 'bg-[#10B981]/12 text-[#047857]'
+                                ? 'bg-[#8B5CF6]/12 text-[#6D28D9] dark:bg-violet-500/20 dark:text-violet-300'
+                                : 'bg-[#10B981]/12 text-[#047857] dark:bg-emerald-500/20 dark:text-emerald-300'
                             }`}
                           >
                             {isServer ? (
@@ -597,17 +735,17 @@ export default function LandingPage({ onNavigate }) {
 
                   {/* Inline Inspected Citation Drawer */}
                   {activeCitation && (
-                    <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3.5 text-xs">
-                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] pb-2">
-                        <span className="inline-flex items-center gap-1.5 font-mono font-semibold text-[#0F172A]">
+                    <div className="rounded-xl border border-[#E2E8F0] dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-800/70 p-3.5 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] dark:border-slate-700 pb-2">
+                        <span className="inline-flex items-center gap-1.5 font-mono font-semibold text-[#0F172A] dark:text-slate-100">
                           <FileText className="h-3.5 w-3.5 text-[#4285F4]" />
                           {activeCitation.file} · {activeCitation.page}
                         </span>
-                        <span className="font-mono text-[11px] text-[#334155]">
+                        <span className="font-mono text-[11px] text-[#334155] dark:text-slate-300">
                           {activeCitation.storage} Vault · Similarity {activeCitation.score}
                         </span>
                       </div>
-                      <p className="mt-2 leading-relaxed text-[#334155]">
+                      <p className="mt-2 leading-relaxed text-[#334155] dark:text-slate-300">
                         “{activeCitation.excerpt}”
                       </p>
                     </div>
@@ -620,138 +758,135 @@ export default function LandingPage({ onNavigate }) {
       </section>
 
       {/* Section 4: 6-Card Bento Grid Defining All App Features */}
-      <section id="features" className="border-b border-[#E2E8F0] bg-[#FFFFFF] py-16 sm:py-24">
+      <section
+        id="features"
+        className="border-b border-[#E2E8F0] dark:border-slate-800 bg-[#FFFFFF] dark:bg-[#090D16] py-16 sm:py-24"
+      >
         <div className="mx-auto max-w-6xl px-4 sm:px-6">
           <div className="mx-auto max-w-2xl text-center">
             <span className="font-mono text-xs font-semibold uppercase tracking-widest text-[#8B5CF6]">
               Everything Inside The Vault
             </span>
-            <h2 className="font-display mt-3 text-3xl font-bold tracking-tight text-[#0F172A] sm:text-4xl">
+            <h2 className="font-display mt-3 text-3xl font-bold tracking-tight text-[#0F172A] dark:text-slate-100 sm:text-4xl">
               Engineered for real college notes, not toy demos.
             </h2>
-            <p className="mt-3 text-sm sm:text-base text-[#334155]">
+            <p className="mt-3 text-sm sm:text-base text-[#334155] dark:text-slate-300">
               Every component is built to stay responsive on an 8 GB laptop while giving you full
               transparency into retrieval, storage, and citations.
             </p>
           </div>
 
           <div className="mt-12 grid grid-cols-1 gap-5 md:grid-cols-6">
-            {/* Card 1: Hybrid Vector + Keyword Search */}
-            <div className="spring-card md:col-span-3 rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] p-6 sm:p-7 hover:border-[#4285F4]/40 hover:shadow-md">
+            <div className="spring-card md:col-span-3 rounded-2xl border border-[#E2E8F0] dark:border-slate-800 bg-[#F8FAFC] dark:bg-slate-900 p-6 sm:p-7 hover:border-[#4285F4]/40 hover:shadow-md">
               <div className="flex items-center justify-between">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] text-[#4285F4]">
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-[#E2E8F0] dark:border-slate-700 bg-[#FFFFFF] dark:bg-slate-800 text-[#4285F4]">
                   <Search className="h-5 w-5" />
                 </div>
-                <span className="font-mono text-[11px] font-medium text-[#1D4ED8] bg-[#4285F4]/10 px-2.5 py-1 rounded-full">
+                <span className="font-mono text-[11px] font-medium text-[#1D4ED8] dark:text-blue-300 bg-[#4285F4]/10 px-2.5 py-1 rounded-full">
                   SEMANTIC + LEXICAL
                 </span>
               </div>
-              <h3 className="font-display mt-5 text-lg font-bold tracking-tight text-[#0F172A]">
+              <h3 className="font-display mt-5 text-lg font-bold tracking-tight text-[#0F172A] dark:text-slate-100">
                 Hybrid Vector + Keyword Search
               </h3>
-              <p className="mt-2 text-sm leading-relaxed text-[#334155]">
-                Combines dense <code className="text-[#0F172A]">nomic-embed-text</code> embeddings
+              <p className="mt-2 text-sm leading-relaxed text-[#334155] dark:text-slate-300">
+                Combines dense <code className="text-[#0F172A] dark:text-slate-100">nomic-embed-text</code> embeddings
                 with exact keyword scoring across both your PDFs and past Q&amp;A threads so acronyms
                 like TAFL, DFA, and SQL never get missed.
               </p>
             </div>
 
-            {/* Card 2: Dual-Storage Vault (#storage) */}
             <div
               id="storage"
-              className="spring-card md:col-span-3 rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] p-6 sm:p-7 hover:border-[#10B981]/40 hover:shadow-md"
+              className="spring-card md:col-span-3 rounded-2xl border border-[#E2E8F0] dark:border-slate-800 bg-[#F8FAFC] dark:bg-slate-900 p-6 sm:p-7 hover:border-[#10B981]/40 hover:shadow-md"
             >
               <div className="flex items-center justify-between">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] text-[#10B981]">
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-[#E2E8F0] dark:border-slate-700 bg-[#FFFFFF] dark:bg-slate-800 text-[#10B981]">
                   <HardDrive className="h-5 w-5" />
                 </div>
-                <span className="font-mono text-[11px] font-medium text-[#047857] bg-[#10B981]/10 px-2.5 py-1 rounded-full">
+                <span className="font-mono text-[11px] font-medium text-[#047857] dark:text-emerald-300 bg-[#10B981]/10 px-2.5 py-1 rounded-full">
                   INDEXEDDB + CLOUD
                 </span>
               </div>
-              <h3 className="font-display mt-5 text-lg font-bold tracking-tight text-[#0F172A]">
+              <h3 className="font-display mt-5 text-lg font-bold tracking-tight text-[#0F172A] dark:text-slate-100">
                 Dual-Storage Vault
               </h3>
-              <p className="mt-2 text-sm leading-relaxed text-[#334155]">
+              <p className="mt-2 text-sm leading-relaxed text-[#334155] dark:text-slate-300">
                 Keep unlimited documents locally in browser{' '}
-                <code className="text-[#0F172A]">IndexedDB</code> and up to 2 active docs in the
+                <code className="text-[#0F172A] dark:text-slate-100">IndexedDB</code> and up to 2 active docs in the
                 Cloud Server Vault (with 7-day auto-cleanup). Query both sources together seamlessly.
               </p>
             </div>
 
-            {/* Card 3: Sequential OCR & Multi-File Ingestion */}
-            <div className="spring-card md:col-span-2 rounded-2xl border border-[#E2E8F0] bg-[#FFFFFF] p-6 hover:border-[#F59E0B]/40 hover:shadow-md">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] text-[#F59E0B]">
+            <div className="spring-card md:col-span-2 rounded-2xl border border-[#E2E8F0] dark:border-slate-800 bg-[#FFFFFF] dark:bg-slate-900 p-6 hover:border-[#F59E0B]/40 hover:shadow-md">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-[#E2E8F0] dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-800 text-[#F59E0B]">
                 <FileScan className="h-5 w-5" />
               </div>
-              <h3 className="font-display mt-5 text-base font-bold tracking-tight text-[#0F172A]">
+              <h3 className="font-display mt-5 text-base font-bold tracking-tight text-[#0F172A] dark:text-slate-100">
                 Sequential OCR &amp; Multi-File Ingestion
               </h3>
-              <p className="mt-2 text-sm leading-relaxed text-[#334155]">
+              <p className="mt-2 text-sm leading-relaxed text-[#334155] dark:text-slate-300">
                 Queue multiple typed PDFs, scanned notes, or handwritten pages. Processed
-                sequentially with Auto, Offline Vision (<code className="text-[#0F172A]">qwen2.5vl:3b</code>),
+                sequentially with Auto, Offline Vision (<code className="text-[#0F172A] dark:text-slate-100">qwen2.5vl:3b</code>),
                 or Online AI OCR—safe on 8 GB RAM with live cancel controls.
               </p>
             </div>
 
-            {/* Card 4: Clickable Grounded Citations */}
-            <div className="spring-card md:col-span-2 rounded-2xl border border-[#E2E8F0] bg-[#FFFFFF] p-6 hover:border-[#4285F4]/40 hover:shadow-md">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] text-[#4285F4]">
+            <div className="spring-card md:col-span-2 rounded-2xl border border-[#E2E8F0] dark:border-slate-800 bg-[#FFFFFF] dark:bg-slate-900 p-6 hover:border-[#4285F4]/40 hover:shadow-md">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-[#E2E8F0] dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-800 text-[#4285F4]">
                 <Quote className="h-5 w-5" />
               </div>
-              <h3 className="font-display mt-5 text-base font-bold tracking-tight text-[#0F172A]">
+              <h3 className="font-display mt-5 text-base font-bold tracking-tight text-[#0F172A] dark:text-slate-100">
                 Clickable Grounded Citations
               </h3>
-              <p className="mt-2 text-sm leading-relaxed text-[#334155]">
+              <p className="mt-2 text-sm leading-relaxed text-[#334155] dark:text-slate-300">
                 Every grounded answer surfaces page-level source pills with similarity scores. Click
                 any citation to inspect the exact extracted page text in seconds.
               </p>
             </div>
 
-            {/* Card 5: Searchable Chat History & Filters */}
-            <div className="spring-card md:col-span-2 rounded-2xl border border-[#E2E8F0] bg-[#FFFFFF] p-6 hover:border-[#8B5CF6]/40 hover:shadow-md">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] text-[#8B5CF6]">
+            <div className="spring-card md:col-span-2 rounded-2xl border border-[#E2E8F0] dark:border-slate-800 bg-[#FFFFFF] dark:bg-slate-900 p-6 hover:border-[#8B5CF6]/40 hover:shadow-md">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-[#E2E8F0] dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-800 text-[#8B5CF6]">
                 <History className="h-5 w-5" />
               </div>
-              <h3 className="font-display mt-5 text-base font-bold tracking-tight text-[#0F172A]">
+              <h3 className="font-display mt-5 text-base font-bold tracking-tight text-[#0F172A] dark:text-slate-100">
                 Searchable Chat History &amp; Filters
               </h3>
-              <p className="mt-2 text-sm leading-relaxed text-[#334155]">
+              <p className="mt-2 text-sm leading-relaxed text-[#334155] dark:text-slate-300">
                 Instant sidebar search across questions, answers, and citations, paired with clean{' '}
-                <code className="text-[#0F172A]">All / Online / Offline</code> thread filters and
+                <code className="text-[#0F172A] dark:text-slate-100">All / Online / Offline</code> thread filters and
                 automatic session restore on reopen.
               </p>
             </div>
 
-            {/* Card 6: Built-In Eval & Metrics */}
-            <div className="spring-card md:col-span-6 rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] p-6 sm:p-7 hover:border-[#10B981]/40 hover:shadow-md">
+            <div className="spring-card md:col-span-6 rounded-2xl border border-[#E2E8F0] dark:border-slate-800 bg-[#F8FAFC] dark:bg-slate-900 p-6 sm:p-7 hover:border-[#10B981]/40 hover:shadow-md">
               <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
                 <div className="max-w-2xl">
-                  <div className="inline-flex items-center gap-2 font-mono text-[11px] font-semibold text-[#047857] bg-[#10B981]/10 px-2.5 py-1 rounded-full">
+                  <div className="inline-flex items-center gap-2 font-mono text-[11px] font-semibold text-[#047857] dark:text-emerald-300 bg-[#10B981]/10 px-2.5 py-1 rounded-full">
                     <Activity className="h-3.5 w-3.5" />
                     <span>OBSERVABILITY &amp; HEALTH</span>
                   </div>
-                  <h3 className="font-display mt-3 text-lg font-bold tracking-tight text-[#0F172A]">
+                  <h3 className="font-display mt-3 text-lg font-bold tracking-tight text-[#0F172A] dark:text-slate-100">
                     Built-In Eval &amp; Metrics Dashboard
                   </h3>
-                  <p className="mt-1.5 text-sm leading-relaxed text-[#334155]">
+                  <p className="mt-1.5 text-sm leading-relaxed text-[#334155] dark:text-slate-300">
                     Inspect retrieval latency, generation time, top similarity scores, chunk counts,
                     and live Ollama/database health from a dedicated telemetry tab.
                   </p>
                 </div>
 
                 <div className="grid grid-cols-3 gap-2.5 font-mono text-xs shrink-0">
-                  <div className="rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] px-3.5 py-2.5 text-center">
-                    <div className="text-[10px] text-[#334155]">TOP MATCH</div>
+                  <div className="rounded-xl border border-[#E2E8F0] dark:border-slate-700 bg-[#FFFFFF] dark:bg-slate-800 px-3.5 py-2.5 text-center">
+                    <div className="text-[10px] text-[#334155] dark:text-slate-400">TOP MATCH</div>
                     <div className="mt-0.5 font-bold text-[#10B981]">0.89</div>
                   </div>
-                  <div className="rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] px-3.5 py-2.5 text-center">
-                    <div className="text-[10px] text-[#334155]">CHUNKS</div>
+                  <div className="rounded-xl border border-[#E2E8F0] dark:border-slate-700 bg-[#FFFFFF] dark:bg-slate-800 px-3.5 py-2.5 text-center">
+                    <div className="text-[10px] text-[#334155] dark:text-slate-400">CHUNKS</div>
                     <div className="mt-0.5 font-bold text-[#4285F4]">Top-5</div>
                   </div>
-                  <div className="rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] px-3.5 py-2.5 text-center">
-                    <div className="text-[10px] text-[#334155]">HEALTH</div>
-                    <div className="mt-0.5 font-bold text-[#0F172A]">100%</div>
+                  <div className="rounded-xl border border-[#E2E8F0] dark:border-slate-700 bg-[#FFFFFF] dark:bg-slate-800 px-3.5 py-2.5 text-center">
+                    <div className="text-[10px] text-[#334155] dark:text-slate-400">HEALTH</div>
+                    <div className="mt-0.5 font-bold text-[#0F172A] dark:text-slate-100">100%</div>
                   </div>
                 </div>
               </div>
@@ -761,61 +896,61 @@ export default function LandingPage({ onNavigate }) {
       </section>
 
       {/* Section 5: 3-Step "How It Works" & Final CTA */}
-      <section id="how-it-works" className="bg-[#F8FAFC] py-16 sm:py-24">
+      <section id="how-it-works" className="bg-[#F8FAFC] dark:bg-slate-950 py-16 sm:py-24">
         <div className="mx-auto max-w-6xl px-4 sm:px-6">
           <div className="mx-auto max-w-2xl text-center">
             <span className="font-mono text-xs font-semibold uppercase tracking-widest text-[#10B981]">
               How It Works
             </span>
-            <h2 className="font-display mt-3 text-3xl font-bold tracking-tight text-[#0F172A] sm:text-4xl">
+            <h2 className="font-display mt-3 text-3xl font-bold tracking-tight text-[#0F172A] dark:text-slate-100 sm:text-4xl">
               From raw PDFs to verified answers in three steps.
             </h2>
           </div>
 
           <div className="mt-12 grid grid-cols-1 gap-6 md:grid-cols-3">
-            <div className="spring-card rounded-2xl border border-[#E2E8F0] bg-[#FFFFFF] p-6">
+            <div className="spring-card rounded-2xl border border-[#E2E8F0] dark:border-slate-800 bg-[#FFFFFF] dark:bg-slate-900 p-6">
               <div className="flex items-center justify-between">
-                <span className="font-mono text-xs font-bold text-[#1D4ED8] bg-[#4285F4]/10 px-2.5 py-1 rounded-md">
+                <span className="font-mono text-xs font-bold text-[#1D4ED8] dark:text-blue-300 bg-[#4285F4]/10 px-2.5 py-1 rounded-md">
                   STEP 01
                 </span>
-                <CheckCircle2 className="h-4 w-4 text-[#CBD5E1]" />
+                <CheckCircle2 className="h-4 w-4 text-[#CBD5E1] dark:text-slate-600" />
               </div>
-              <h3 className="font-display mt-4 text-lg font-bold tracking-tight text-[#0F172A]">
+              <h3 className="font-display mt-4 text-lg font-bold tracking-tight text-[#0F172A] dark:text-slate-100">
                 Upload &amp; Choose Storage
               </h3>
-              <p className="mt-2 text-sm leading-relaxed text-[#334155]">
+              <p className="mt-2 text-sm leading-relaxed text-[#334155] dark:text-slate-300">
                 Drop PDFs or handwritten notes into unlimited Browser IndexedDB or your Server
                 Vault. Sequential ingestion keeps memory usage steady.
               </p>
             </div>
 
-            <div className="spring-card rounded-2xl border border-[#E2E8F0] bg-[#FFFFFF] p-6">
+            <div className="spring-card rounded-2xl border border-[#E2E8F0] dark:border-slate-800 bg-[#FFFFFF] dark:bg-slate-900 p-6">
               <div className="flex items-center justify-between">
-                <span className="font-mono text-xs font-bold text-[#6D28D9] bg-[#8B5CF6]/10 px-2.5 py-1 rounded-md">
+                <span className="font-mono text-xs font-bold text-[#6D28D9] dark:text-violet-300 bg-[#8B5CF6]/10 px-2.5 py-1 rounded-md">
                   STEP 02
                 </span>
-                <CheckCircle2 className="h-4 w-4 text-[#CBD5E1]" />
+                <CheckCircle2 className="h-4 w-4 text-[#CBD5E1] dark:text-slate-600" />
               </div>
-              <h3 className="font-display mt-4 text-lg font-bold tracking-tight text-[#0F172A]">
+              <h3 className="font-display mt-4 text-lg font-bold tracking-tight text-[#0F172A] dark:text-slate-100">
                 Ask Across Your Notes
               </h3>
-              <p className="mt-2 text-sm leading-relaxed text-[#334155]">
+              <p className="mt-2 text-sm leading-relaxed text-[#334155] dark:text-slate-300">
                 Query in Offline, Auto, or Online mode across all selected PDFs and past chat
                 threads without manual document juggling.
               </p>
             </div>
 
-            <div className="spring-card rounded-2xl border border-[#E2E8F0] bg-[#FFFFFF] p-6">
+            <div className="spring-card rounded-2xl border border-[#E2E8F0] dark:border-slate-800 bg-[#FFFFFF] dark:bg-slate-900 p-6">
               <div className="flex items-center justify-between">
-                <span className="font-mono text-xs font-bold text-[#047857] bg-[#10B981]/10 px-2.5 py-1 rounded-md">
+                <span className="font-mono text-xs font-bold text-[#047857] dark:text-emerald-300 bg-[#10B981]/10 px-2.5 py-1 rounded-md">
                   STEP 03
                 </span>
-                <CheckCircle2 className="h-4 w-4 text-[#CBD5E1]" />
+                <CheckCircle2 className="h-4 w-4 text-[#CBD5E1] dark:text-slate-600" />
               </div>
-              <h3 className="font-display mt-4 text-lg font-bold tracking-tight text-[#0F172A]">
+              <h3 className="font-display mt-4 text-lg font-bold tracking-tight text-[#0F172A] dark:text-slate-100">
                 Verify Every Answer with Citations
               </h3>
-              <p className="mt-2 text-sm leading-relaxed text-[#334155]">
+              <p className="mt-2 text-sm leading-relaxed text-[#334155] dark:text-slate-300">
                 Open any page-level citation pill to read the exact source chunk and similarity
                 score behind every generated response.
               </p>
@@ -823,36 +958,47 @@ export default function LandingPage({ onNavigate }) {
           </div>
 
           {/* Bottom CTA Card */}
-          <div className="mt-14 rounded-3xl border border-[#E2E8F0] bg-[#FFFFFF] p-8 sm:p-12 text-center shadow-sm">
-            <h2 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-[#0F172A]">
+          <div className="mt-14 rounded-3xl border border-[#E2E8F0] dark:border-slate-800 bg-[#FFFFFF] dark:bg-slate-900 p-8 sm:p-12 text-center shadow-sm">
+            <h2 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-[#0F172A] dark:text-slate-100">
               Start studying with your own Second Brain
             </h2>
-            <p className="mx-auto mt-3 max-w-xl text-sm sm:text-base text-[#334155]">
+            <p className="mx-auto mt-3 max-w-xl text-sm sm:text-base text-[#334155] dark:text-slate-300">
               Sign in or create a local-isolated vault in seconds. Bring your own notes, run offline
               with Ollama, or connect your API key anytime.
             </p>
-            <div className="mt-7 flex justify-center">
+            <div className="mt-7 flex flex-wrap justify-center gap-3">
               <button
                 type="button"
-                onClick={() => onNavigate(hasValidToken ? '/app' : '/login')}
-                className="inline-flex items-center gap-2 rounded-full bg-[#0F172A] px-7 py-3.5 text-sm font-semibold text-[#FFFFFF] shadow-md transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#1E293B]"
+                onClick={() => onNavigate(isAuthenticated ? '/app' : '/login?mode=signup')}
+                className="inline-flex items-center gap-2 rounded-full bg-[#4285F4] px-7 py-3.5 text-sm font-semibold text-[#FFFFFF] shadow-md transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#3367D6]"
               >
-                <span>{hasValidToken ? 'Open Workspace' : 'Get Started Free'}</span>
+                <span>{isAuthenticated ? 'Open Workspace' : 'Create Free Vault'}</span>
                 <ArrowRight className="h-4 w-4" />
               </button>
+              {!isAuthenticated && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate('/login?mode=login')}
+                  className="inline-flex items-center gap-2 rounded-full border border-[#E2E8F0] dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-800 px-7 py-3.5 text-sm font-semibold text-[#0F172A] dark:text-slate-100 transition-all duration-200 hover:-translate-y-0.5"
+                >
+                  <span>Sign In</span>
+                </button>
+              )}
             </div>
           </div>
         </div>
       </section>
 
       {/* Minimal Footer */}
-      <footer className="border-t border-[#E2E8F0] bg-[#FFFFFF] py-8">
-        <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-4 px-4 text-xs text-[#334155] sm:flex-row sm:px-6">
-          <div className="flex flex-wrap items-center justify-center gap-2 font-medium text-[#0F172A]">
+      <footer className="border-t border-[#E2E8F0] dark:border-slate-800 bg-[#FFFFFF] dark:bg-[#090D16] py-8">
+        <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-4 px-4 text-xs text-[#334155] dark:text-slate-400 sm:flex-row sm:px-6">
+          <div className="flex flex-wrap items-center justify-center gap-2 font-medium text-[#0F172A] dark:text-slate-100">
             <Brain className="h-4 w-4 text-[#4285F4]" />
             <span>Offline Second Brain</span>
-            <span className="text-[#CBD5E1]">·</span>
-            <span className="font-mono text-[11px] text-[#334155]">Local-First Hybrid RAG</span>
+            <span className="text-[#CBD5E1] dark:text-slate-700">·</span>
+            <span className="font-mono text-[11px] text-[#334155] dark:text-slate-400">
+              Local-First Hybrid RAG
+            </span>
             <span
               className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono text-[10px] ${healthBadge.style}`}
             >
@@ -865,24 +1011,34 @@ export default function LandingPage({ onNavigate }) {
             <a
               href="#features"
               onClick={(e) => handleNavClick(e, 'features')}
-              className="hover:text-[#0F172A] transition-colors"
+              className="hover:text-[#0F172A] dark:hover:text-slate-100 transition-colors"
             >
               Features
             </a>
             <a
               href="#modes"
               onClick={(e) => handleNavClick(e, 'modes')}
-              className="hover:text-[#0F172A] transition-colors"
+              className="hover:text-[#0F172A] dark:hover:text-slate-100 transition-colors"
             >
               Modes
             </a>
-            <button
-              type="button"
-              onClick={() => onNavigate('/login')}
-              className="hover:text-[#0F172A] transition-colors"
-            >
-              Sign In
-            </button>
+            {isAuthenticated ? (
+              <button
+                type="button"
+                onClick={() => onNavigate('/app')}
+                className="hover:text-[#0F172A] dark:hover:text-slate-100 transition-colors"
+              >
+                Open Workspace
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onNavigate('/login?mode=login')}
+                className="hover:text-[#0F172A] dark:hover:text-slate-100 transition-colors"
+              >
+                Sign In
+              </button>
+            )}
           </div>
         </div>
       </footer>

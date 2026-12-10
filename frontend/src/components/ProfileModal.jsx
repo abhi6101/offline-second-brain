@@ -19,6 +19,7 @@ import {
   AlertCircle,
   Eye,
   EyeOff,
+  Pencil,
 } from 'lucide-react';
 
 export default function ProfileModal({ isOpen, onClose }) {
@@ -38,6 +39,14 @@ export default function ProfileModal({ isOpen, onClose }) {
   const [institution, setInstitution] = useState('');
   const [studyFocus, setStudyFocus] = useState('');
   const [bio, setBio] = useState('');
+  const [savedProfile, setSavedProfile] = useState({
+    displayName: '',
+    email: '',
+    institution: '',
+    studyFocus: '',
+    bio: '',
+  });
+  const [isEditingProfile, setIsEditingProfile] = useState(false);
 
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -54,6 +63,7 @@ export default function ProfileModal({ isOpen, onClose }) {
     if (!isOpen) return;
     setNotice(null);
     setActiveSection('details');
+    setIsEditingProfile(false);
     setCurrentPassword('');
     setNewPassword('');
     setConfirmPassword('');
@@ -68,11 +78,19 @@ export default function ProfileModal({ isOpen, onClose }) {
       const u = res.data.user || user;
       if (u) {
         updateUser(u);
-        setDisplayName(u.displayName || '');
-        setEmail(u.email || '');
-        setInstitution(u.institution || '');
-        setStudyFocus(u.studyFocus || '');
-        setBio(u.bio || '');
+        const nextSaved = {
+          displayName: u.displayName || '',
+          email: u.email || '',
+          institution: u.institution || '',
+          studyFocus: u.studyFocus || '',
+          bio: u.bio || '',
+        };
+        setSavedProfile(nextSaved);
+        setDisplayName(nextSaved.displayName);
+        setEmail(nextSaved.email);
+        setInstitution(nextSaved.institution);
+        setStudyFocus(nextSaved.studyFocus);
+        setBio(nextSaved.bio);
       }
       if (res.data.stats) {
         setStats(res.data.stats);
@@ -89,8 +107,26 @@ export default function ProfileModal({ isOpen, onClose }) {
 
   if (!isOpen) return null;
 
+  const hasProfileChanges =
+    displayName !== savedProfile.displayName ||
+    email !== savedProfile.email ||
+    institution !== savedProfile.institution ||
+    studyFocus !== savedProfile.studyFocus ||
+    bio !== savedProfile.bio;
+
+  const handleCancelEdit = () => {
+    setDisplayName(savedProfile.displayName);
+    setEmail(savedProfile.email);
+    setInstitution(savedProfile.institution);
+    setStudyFocus(savedProfile.studyFocus);
+    setBio(savedProfile.bio);
+    setIsEditingProfile(false);
+    setNotice(null);
+  };
+
   const handleSaveProfile = async (e) => {
     e.preventDefault();
+    if (!hasProfileChanges) return;
     setSaving(true);
     setNotice(null);
     try {
@@ -101,10 +137,27 @@ export default function ProfileModal({ isOpen, onClose }) {
         studyFocus,
         bio,
       });
-      if (res.data.user) {
-        updateUser(res.data.user);
+      const updated = res.data.user;
+      if (updated) {
+        updateUser(updated);
+        const nextSaved = {
+          displayName: updated.displayName || '',
+          email: updated.email || '',
+          institution: updated.institution || '',
+          studyFocus: updated.studyFocus || '',
+          bio: updated.bio || '',
+        };
+        setSavedProfile(nextSaved);
+        setDisplayName(nextSaved.displayName);
+        setEmail(nextSaved.email);
+        setInstitution(nextSaved.institution);
+        setStudyFocus(nextSaved.studyFocus);
+        setBio(nextSaved.bio);
+      } else {
+        setSavedProfile({ displayName, email, institution, studyFocus, bio });
       }
-      setNotice({ type: 'success', text: res.data.message || 'Profile details saved.' });
+      setIsEditingProfile(false);
+      setNotice({ type: 'success', text: 'Profile saved' });
     } catch (err) {
       setNotice({
         type: 'error',
@@ -297,105 +350,202 @@ export default function ProfileModal({ isOpen, onClose }) {
               <span>Loading profile...</span>
             </div>
           ) : activeSection === 'details' ? (
-            <form onSubmit={handleSaveProfile} className="space-y-3.5">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="flex items-center gap-1.5 text-[11px] text-slate-400 mb-1">
-                    <User className="w-3 h-3" />
-                    <span>Display Name</span>
-                  </label>
-                  <input
-                    type="text"
-                    maxLength={80}
-                    value={displayName}
-                    onChange={(e) => setDisplayName(e.target.value)}
-                    placeholder="e.g. Abhijit Sharma"
-                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-blue-500"
-                  />
+            !isEditingProfile ? (
+              <div className="space-y-3.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <div className="flex items-center gap-1.5 text-[11px] text-slate-400 mb-1">
+                      <User className="w-3 h-3" />
+                      <span>Display Name</span>
+                    </div>
+                    <div className="w-full bg-slate-950/60 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-100 min-h-[34px] flex items-center">
+                      {displayName ? (
+                        <span>{displayName}</span>
+                      ) : (
+                        <span className="text-slate-500 italic">Not set</span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="flex items-center gap-1.5 text-[11px] text-slate-400 mb-1">
+                      <Mail className="w-3 h-3" />
+                      <span>Email</span>
+                    </div>
+                    <div className="w-full bg-slate-950/60 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-100 min-h-[34px] flex items-center">
+                      {email ? (
+                        <span>{email}</span>
+                      ) : (
+                        <span className="text-slate-500 italic">Not set</span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <div className="flex items-center gap-1.5 text-[11px] text-slate-400 mb-1">
+                      <Building2 className="w-3 h-3" />
+                      <span>College / Institution</span>
+                    </div>
+                    <div className="w-full bg-slate-950/60 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-100 min-h-[34px] flex items-center">
+                      {institution ? (
+                        <span>{institution}</span>
+                      ) : (
+                        <span className="text-slate-500 italic">Not set</span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="flex items-center gap-1.5 text-[11px] text-slate-400 mb-1">
+                      <GraduationCap className="w-3 h-3" />
+                      <span>Study Focus / Major</span>
+                    </div>
+                    <div className="w-full bg-slate-950/60 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-100 min-h-[34px] flex items-center">
+                      {studyFocus ? (
+                        <span>{studyFocus}</span>
+                      ) : (
+                        <span className="text-slate-500 italic">Not set</span>
+                      )}
+                    </div>
+                  </div>
                 </div>
 
                 <div>
-                  <label className="flex items-center gap-1.5 text-[11px] text-slate-400 mb-1">
-                    <Mail className="w-3 h-3" />
-                    <span>Email</span>
-                  </label>
-                  <input
-                    type="email"
-                    maxLength={120}
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="you@college.edu"
-                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-blue-500"
-                  />
+                  <div className="text-[11px] text-slate-400 mb-1">Bio / Study Goals</div>
+                  <div className="w-full bg-slate-950/60 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-100 min-h-[68px] whitespace-pre-wrap leading-relaxed">
+                    {bio ? (
+                      <span>{bio}</span>
+                    ) : (
+                      <span className="text-slate-500 italic">No study goals added yet.</span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex justify-end pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNotice(null);
+                      setIsEditingProfile(true);
+                    }}
+                    className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold transition shadow-md shadow-blue-600/20"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                    <span>Edit Profile</span>
+                  </button>
                 </div>
               </div>
+            ) : (
+              <form onSubmit={handleSaveProfile} className="space-y-3.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="flex items-center gap-1.5 text-[11px] text-slate-400 mb-1">
+                      <User className="w-3 h-3" />
+                      <span>Display Name</span>
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={80}
+                      value={displayName}
+                      onChange={(e) => setDisplayName(e.target.value)}
+                      placeholder="e.g. Abhijit Sharma"
+                      className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-blue-500"
+                    />
+                  </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="flex items-center gap-1.5 text-[11px] text-slate-400 mb-1">
+                      <Mail className="w-3 h-3" />
+                      <span>Email</span>
+                    </label>
+                    <input
+                      type="email"
+                      maxLength={120}
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="you@college.edu"
+                      className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-blue-500"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="flex items-center gap-1.5 text-[11px] text-slate-400 mb-1">
+                      <Building2 className="w-3 h-3" />
+                      <span>College / Institution</span>
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={120}
+                      value={institution}
+                      onChange={(e) => setInstitution(e.target.value)}
+                      placeholder="e.g. XYZ Institute of Tech"
+                      className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-blue-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="flex items-center gap-1.5 text-[11px] text-slate-400 mb-1">
+                      <GraduationCap className="w-3 h-3" />
+                      <span>Study Focus / Major</span>
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={120}
+                      value={studyFocus}
+                      onChange={(e) => setStudyFocus(e.target.value)}
+                      placeholder="e.g. Computer Science, AI"
+                      className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-blue-500"
+                    />
+                  </div>
+                </div>
+
                 <div>
-                  <label className="flex items-center gap-1.5 text-[11px] text-slate-400 mb-1">
-                    <Building2 className="w-3 h-3" />
-                    <span>College / Institution</span>
+                  <label className="block text-[11px] text-slate-400 mb-1">
+                    Bio / Study Goals
                   </label>
-                  <input
-                    type="text"
-                    maxLength={120}
-                    value={institution}
-                    onChange={(e) => setInstitution(e.target.value)}
-                    placeholder="e.g. XYZ Institute of Tech"
-                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-blue-500"
+                  <textarea
+                    rows={3}
+                    maxLength={300}
+                    value={bio}
+                    onChange={(e) => setBio(e.target.value)}
+                    placeholder="Write a short note about what you're studying..."
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-blue-500 resize-none"
                   />
                 </div>
 
-                <div>
-                  <label className="flex items-center gap-1.5 text-[11px] text-slate-400 mb-1">
-                    <GraduationCap className="w-3 h-3" />
-                    <span>Study Focus / Major</span>
-                  </label>
-                  <input
-                    type="text"
-                    maxLength={120}
-                    value={studyFocus}
-                    onChange={(e) => setStudyFocus(e.target.value)}
-                    placeholder="e.g. Computer Science, AI"
-                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-blue-500"
-                  />
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={handleCancelEdit}
+                    disabled={saving}
+                    className="px-3.5 py-2 rounded-xl border border-slate-700 bg-slate-800/70 hover:bg-slate-800 text-slate-200 text-xs font-medium transition disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={saving || !hasProfileChanges}
+                    className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-xs font-semibold transition shadow-md shadow-blue-600/20"
+                  >
+                    {saving ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>Saving...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Save className="w-3.5 h-3.5" />
+                        <span>Save Changes</span>
+                      </>
+                    )}
+                  </button>
                 </div>
-              </div>
-
-              <div>
-                <label className="block text-[11px] text-slate-400 mb-1">
-                  Bio / Study Goals
-                </label>
-                <textarea
-                  rows={3}
-                  maxLength={300}
-                  value={bio}
-                  onChange={(e) => setBio(e.target.value)}
-                  placeholder="Write a short note about what you're studying..."
-                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-blue-500 resize-none"
-                />
-              </div>
-
-              <div className="flex justify-end pt-1">
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-xs font-semibold transition shadow-md shadow-blue-600/20"
-                >
-                  {saving ? (
-                    <>
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      <span>Saving...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Save className="w-3.5 h-3.5" />
-                      <span>Save Profile</span>
-                    </>
-                  )}
-                </button>
-              </div>
-            </form>
+              </form>
+            )
           ) : (
             <form onSubmit={handleChangePassword} className="space-y-3.5">
               <div>

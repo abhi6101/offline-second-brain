@@ -8,7 +8,7 @@ export function ThemeProvider({ children }) {
       const saved = localStorage.getItem('sb_theme');
       if (saved === 'light' || saved === 'dark') return saved;
     }
-    return 'dark';
+    return 'light';
   });
 
   useEffect(() => {

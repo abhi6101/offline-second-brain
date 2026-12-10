@@ -487,11 +487,24 @@ export default function ChatView({ onInspectCitation }) {
                 ? {
                     ...m,
                     isStreaming: false,
-                    text: m.text ? `${m.text}\n\n*(Generation stopped)*` : '*(Generation stopped)*',
+                    stopped: true,
                   }
                 : m
             )
           );
+        } else {
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: `stopped-${Date.now()}`,
+              role: 'assistant',
+              text: '',
+              stopped: true,
+              isStreaming: false,
+              citations: [],
+              latency: null,
+            },
+          ]);
         }
       } else {
         const errorMsg = {
@@ -500,11 +513,15 @@ export default function ChatView({ onInspectCitation }) {
           text: `⚠️ **Error:** ${err.message || 'Failed to generate answer. Ensure local Ollama is running.'}`,
           citations: [],
           latency: null,
+          isStreaming: false,
         };
         setMessages((prev) => [...prev, errorMsg]);
       }
     } finally {
       abortControllerRef.current = null;
+      setMessages((prev) =>
+        prev.map((m) => (m.isStreaming ? { ...m, isStreaming: false } : m))
+      );
       setLoading(false);
       setStreamingActive(false);
     }
@@ -790,7 +807,7 @@ export default function ChatView({ onInspectCitation }) {
   };
 
   return (
-    <div className="flex h-[calc(100vh-80px)] w-full overflow-hidden">
+    <div className="flex h-[calc(100vh-80px)] w-full overflow-hidden bg-[#F8FAFC] dark:bg-[#090D16] transition-colors duration-200">
       {/* Collapsible ChatGPT-Style History Sidebar */}
       <HistoryDrawer
         isOpen={historyOpen}
@@ -1247,8 +1264,10 @@ export default function ChatView({ onInspectCitation }) {
 
         {/* Messages Scroll Area */}
         <div
-          className={`flex-1 overflow-y-auto bg-slate-900/60 border rounded-2xl p-4 space-y-4 transition-colors duration-300 ${
-            isOnline ? 'border-violet-500/30' : 'border-emerald-500/25'
+          className={`flex-1 overflow-y-auto bg-[#FFFFFF] dark:bg-slate-900/60 border rounded-2xl p-4 space-y-4 transition-colors duration-300 ${
+            isOnline
+              ? 'border-[#E2E8F0] dark:border-violet-500/30'
+              : 'border-[#E2E8F0] dark:border-emerald-500/25'
           }`}
         >
           {messages.map((msg, msgIdx) => (
@@ -1262,7 +1281,7 @@ export default function ChatView({ onInspectCitation }) {
                     ? isOnline
                       ? 'bg-violet-600 text-white rounded-tr-none'
                       : 'bg-emerald-600 text-white rounded-tr-none'
-                    : 'bg-slate-900 border border-slate-800 text-slate-200 rounded-tl-none shadow-md'
+                    : 'bg-[#F8FAFC] dark:bg-slate-900 border border-[#E2E8F0] dark:border-slate-800 text-[#0F172A] dark:text-slate-200 rounded-tl-none shadow-sm dark:shadow-md'
                 }`}
               >
                 {/* Two-part Auto Fallback Banner (Offline Check -> Online Answer) */}
@@ -1299,12 +1318,25 @@ export default function ChatView({ onInspectCitation }) {
                 {msg.role === 'user' ? (
                   <p className="whitespace-pre-wrap">{msg.text}</p>
                 ) : (
-                  <div className="prose prose-invert prose-xs max-w-none space-y-2">
-                    <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                      {stripInlineCitations(msg.text)}
-                    </ReactMarkdown>
-                    {msg.isStreaming && (
+                  <div className="prose dark:prose-invert prose-xs max-w-none space-y-2 text-[#0F172A] dark:text-slate-200">
+                    {msg.text ? (
+                      <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                        {stripInlineCitations(msg.text)}
+                      </ReactMarkdown>
+                    ) : msg.isStreaming ? (
+                      <div className="flex items-center gap-2 text-[#334155] dark:text-slate-400">
+                        <Sparkles className="w-3.5 h-3.5 text-[#4285F4] animate-spin" />
+                        <span>Thinking / Searching notes...</span>
+                      </div>
+                    ) : null}
+                    {msg.isStreaming && msg.text && (
                       <span className="inline-block w-2 h-3.5 bg-blue-400 animate-pulse rounded-sm align-middle ml-1" />
+                    )}
+                    {msg.stopped && (
+                      <div className="pt-1 text-[11px] font-medium text-amber-600 dark:text-amber-400 flex items-center gap-1.5">
+                        <Square className="w-2.5 h-2.5 fill-current" />
+                        <span>Response stopped</span>
+                      </div>
                     )}
                   </div>
                 )}
@@ -1372,9 +1404,9 @@ export default function ChatView({ onInspectCitation }) {
             </div>
           ))}
           {loading && !streamingActive && (
-            <div className="flex items-center gap-2 p-3 bg-slate-900 border border-slate-800 rounded-2xl w-fit text-xs text-slate-400">
-              <Sparkles className="w-4 h-4 text-blue-400 animate-spin" />
-              <span>Retrieving chunks & generating grounded answer...</span>
+            <div className="flex items-center gap-2.5 p-3.5 bg-[#F8FAFC] dark:bg-slate-900 border border-[#E2E8F0] dark:border-slate-800 rounded-2xl rounded-tl-none w-fit text-xs text-[#334155] dark:text-slate-300 shadow-sm">
+              <Sparkles className="w-4 h-4 text-[#4285F4] animate-spin" />
+              <span>Thinking / Searching notes...</span>
             </div>
           )}
           <div ref={messagesEndRef} />
@@ -1489,10 +1521,10 @@ export default function ChatView({ onInspectCitation }) {
                 : `Attach a PDF or ask from your notes (${STUDY_MODES.find((m) => m.id === studyMode)?.label})...`
             }
             disabled={loading}
-            className={`flex-1 bg-slate-900 border rounded-xl px-4 py-3 text-xs text-white placeholder-slate-500 focus:outline-none transition ${
+            className={`flex-1 bg-[#FFFFFF] dark:bg-slate-900 border rounded-xl px-4 py-3 text-xs text-[#0F172A] dark:text-white placeholder-[#64748B] dark:placeholder-slate-500 focus:outline-none transition ${
               isOnline
-                ? 'border-violet-500/35 focus:border-violet-500'
-                : 'border-emerald-500/30 focus:border-emerald-500'
+                ? 'border-[#E2E8F0] dark:border-violet-500/35 focus:border-violet-500'
+                : 'border-[#E2E8F0] dark:border-emerald-500/30 focus:border-emerald-500'
             }`}
           />
           <button
