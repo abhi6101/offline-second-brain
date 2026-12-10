@@ -501,39 +501,6 @@ export default function AuthModal({ onBackHome, initialMode = 'login' }) {
                 )}
               </button>
             </form>
-
-            {/* Features hint */}
-            <div className="mt-8 pt-6 border-t border-[#E2E8F0] dark:border-slate-800">
-              <p className="text-center text-xs text-slate-500 dark:text-slate-400 mb-4">
-                Your vault includes:
-              </p>
-              <div className="grid grid-cols-3 gap-3 text-center">
-                <div className="p-3 rounded-xl bg-[#F8FAFC] dark:bg-slate-950 border border-[#E2E8F0] dark:border-slate-800">
-                  <Sparkles className="w-5 h-5 mx-auto text-[#4285F4] mb-1.5" />
-                  <p className="text-[10px] font-medium text-[#334155] dark:text-slate-300">Offline RAG</p>
-                  <p className="text-[9px] text-slate-500 dark:text-slate-500">Local AI only</p>
-                </div>
-                <div className="p-3 rounded-xl bg-[#F8FAFC] dark:bg-slate-950 border border-[#E2E8F0] dark:border-slate-800">
-                  <Shield className="w-5 h-5 mx-auto text-emerald-500 mb-1.5" />
-                  <p className="text-[10px] font-medium text-[#334155] dark:text-slate-300">Data Isolation</p>
-                  <p className="text-[9px] text-slate-500 dark:text-slate-500">Per-user vaults</p>
-                </div>
-                <div className="p-3 rounded-xl bg-[#F8FAFC] dark:bg-slate-950 border border-[#E2E8F0] dark:border-slate-800">
-                  <Mail className="w-5 h-5 mx-auto text-purple-500 mb-1.5" />
-                  <p className="text-[10px] font-medium text-[#334155] dark:text-slate-300">Citations</p>
-                  <p className="text-[9px] text-slate-500 dark:text-slate-500">Source-linked</p>
-                </div>
-              </div>
-            </div>
-
-            {/* Demo account hint */}
-            <div className="mt-6 p-3 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30">
-              <p className="text-center text-xs text-amber-800 dark:text-amber-300 flex items-center justify-center gap-1.5">
-                <span className="font-mono">admin</span> <span>/</span> <span className="font-mono">admin123</span>
-                <span className="text-amber-500">•</span>
-                <span>Demo admin account</span>
-              </p>
-            </div>
           </div>
         </div>
       </main>
