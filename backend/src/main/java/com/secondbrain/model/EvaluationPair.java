@@ -19,10 +19,10 @@ public class EvaluationPair {
     @Column(nullable = false)
     private int expectedPage;
 
-    @Column(columnDefinition = "LONGTEXT", nullable = false)
+    @Column(columnDefinition = "TEXT", nullable = false)
     private String queryText;
 
-    @Column(columnDefinition = "LONGTEXT")
+    @Column(columnDefinition = "TEXT")
     private String expectedAnswer;
 
     @Column(nullable = false, updatable = false)

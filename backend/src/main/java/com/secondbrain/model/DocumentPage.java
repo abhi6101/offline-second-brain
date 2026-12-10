@@ -13,7 +13,7 @@ public class DocumentPage {
     @Id
     private int pageNumber;
 
-    @Column(columnDefinition = "LONGTEXT", nullable = false)
+    @Column(columnDefinition = "TEXT", nullable = false)
     private String pageText;
 
     public DocumentPage() {}

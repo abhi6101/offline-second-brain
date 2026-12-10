@@ -35,12 +35,10 @@ public class VectorChunkEntity {
     @Column(nullable = false)
     private int pageNumber;
 
-    @Lob
-    @Column(columnDefinition = "LONGTEXT", nullable = false)
+    @Column(columnDefinition = "TEXT", nullable = false)
     private String content;
 
-    @Lob
-    @Column(columnDefinition = "LONGTEXT", nullable = false)
+    @Column(columnDefinition = "TEXT", nullable = false)
     private String embeddingJson;
 
     @Column(columnDefinition = "TEXT")
