@@ -213,6 +213,7 @@ export default function AuthModal({ onBackHome, initialMode = 'login' }) {
   };
 
   const handleUsernameBlur = () => {
+    if (!username) return;
     setUsernameTouched(true);
     const err = validateUsername(username);
     setFormErrors(prev => ({ ...prev, username: err }));
@@ -230,6 +231,7 @@ export default function AuthModal({ onBackHome, initialMode = 'login' }) {
   };
 
   const handlePasswordBlur = () => {
+    if (!password) return;
     setPasswordTouched(true);
     const err = validatePassword(password);
     setFormErrors(prev => ({ ...prev, password: err }));
