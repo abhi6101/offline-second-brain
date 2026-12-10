@@ -74,6 +74,13 @@ export default function ChatView({ onInspectCitation }) {
   const [topK, setTopK] = useState(5);
   const [similarityThreshold, setSimilarityThreshold] = useState(0.40);
   const [showTuning, setShowTuning] = useState(false);
+  const [ollamaUrl, setOllamaUrl] = useState(() =>
+    (localStorage.getItem('sb_ollama_url') || import.meta.env.VITE_OLLAMA_URL || 'http://localhost:11434')
+      .trim()
+      .replace(/\/+$/, '')
+  );
+  const [ollamaTestStatus, setOllamaTestStatus] = useState(null);
+  const [testingOllama, setTestingOllama] = useState(false);
 
   // Offline (Strict PDF RAG) vs Auto (Offline-first -> Online fallback) vs Online (ChatGPT + Web) Mode
   const [aiMode, setAiMode] = useState(() => localStorage.getItem('aiMode') || 'AUTO');
@@ -1258,6 +1265,72 @@ export default function ChatView({ onInspectCitation }) {
                 className="w-full accent-amber-500 cursor-pointer h-1.5 bg-slate-800 rounded-lg"
               />
               <p className="text-[10px] text-slate-500">Excerpts below this similarity score trigger strict refusal</p>
+            </div>
+
+            <div className="sm:col-span-2 pt-2 border-t border-slate-800/80 space-y-1.5">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="text-slate-300 font-medium">Ollama Server URL:</span>
+                {ollamaTestStatus && (
+                  <span
+                    className={`font-mono text-[10px] ${
+                      ollamaTestStatus.ok ? 'text-emerald-400' : 'text-red-400'
+                    }`}
+                  >
+                    {ollamaTestStatus.message}
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="url"
+                  value={ollamaUrl}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setOllamaUrl(next);
+                    localStorage.setItem('sb_ollama_url', next.trim().replace(/\/+$/, ''));
+                    setOllamaTestStatus(null);
+                  }}
+                  placeholder="http://localhost:11434"
+                  className="flex-1 min-w-[200px] bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-200 placeholder-slate-500 focus:outline-none focus:border-amber-500/60"
+                />
+                <button
+                  type="button"
+                  disabled={testingOllama || !ollamaUrl.trim()}
+                  onClick={async () => {
+                    const cleanUrl = ollamaUrl.trim().replace(/\/+$/, '');
+                    localStorage.setItem('sb_ollama_url', cleanUrl);
+                    setTestingOllama(true);
+                    setOllamaTestStatus(null);
+                    const controller = new AbortController();
+                    const timer = setTimeout(() => controller.abort(), 4500);
+                    try {
+                      const res = await fetch(`${cleanUrl}/api/tags`, { signal: controller.signal });
+                      if (!res.ok) {
+                        throw new Error(`HTTP ${res.status} ${res.statusText}`);
+                      }
+                      const data = await res.json().catch(() => ({}));
+                      const count = Array.isArray(data.models) ? data.models.length : 0;
+                      setOllamaTestStatus({
+                        ok: true,
+                        message: `Connected (${count} model${count === 1 ? '' : 's'} available)`,
+                      });
+                    } catch (err) {
+                      setOllamaTestStatus({
+                        ok: false,
+                        message: err?.name === 'AbortError'
+                          ? 'Request timed out (4.5s)'
+                          : (err?.message || 'Connection failed'),
+                      });
+                    } finally {
+                      clearTimeout(timer);
+                      setTestingOllama(false);
+                    }
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-amber-600/20 hover:bg-amber-600/30 border border-amber-500/40 text-amber-300 text-[11px] font-semibold disabled:opacity-50 transition"
+                >
+                  {testingOllama ? 'Testing...' : 'Test Connection'}
+                </button>
+              </div>
             </div>
           </div>
         )}
