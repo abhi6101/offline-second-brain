@@ -282,7 +282,7 @@ export default function AuthModal({ onBackHome, initialMode = 'login' }) {
     setTimeout(() => formRef.current?.querySelector('input')?.focus(), 100);
   };
 
-  const isFormValid = usernameValid && passwordValid && username && password;
+  const isFormValid = Boolean(username.trim() && password);
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-[#F8FAFC] via-[#F1F5F9] to-[#E2E8F0] dark:from-[#090D16] dark:via-[#0F172A] dark:to-[#1E293B] text-[#0F172A] dark:text-slate-100 flex flex-col transition-colors duration-300">
@@ -492,10 +492,10 @@ export default function AuthModal({ onBackHome, initialMode = 'login' }) {
                   w-full py-3.5 rounded-xl font-semibold text-sm flex items-center justify-center gap-2
                   transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-offset-2
                   ${loading
-                    ? 'bg-[#4285F4]/50 cursor-wait'
+                    ? 'bg-[#4285F4]/60 text-white cursor-wait'
                     : !isFormValid
                     ? 'bg-slate-300 dark:bg-slate-700 text-slate-500 dark:text-slate-400 cursor-not-allowed'
-                    : 'bg-gradient-to-r from-[#4285F4] to-[#3367D6] text-white hover:from-[#3367D6] hover:to-[#2554C7] shadow-lg shadow-[#4285F4]/30 hover:shadow-xl hover:shadow-[#4285F4]/40 active:scale-[0.98]'
+                    : 'bg-gradient-to-r from-[#4285F4] to-[#3367D6] text-white hover:from-[#3367D6] hover:to-[#2554C7] shadow-lg shadow-[#4285F4]/30 hover:shadow-xl hover:shadow-[#4285F4]/40 active:scale-[0.98] cursor-pointer'
                   }
                 `}
                 aria-busy={loading}
