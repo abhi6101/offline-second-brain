@@ -185,7 +185,7 @@ export default function HistoryDrawer({
       {/* ChatGPT-style Resizable Left Sidebar */}
       <aside
         style={{ width: `${sidebarWidth}px` }}
-        className={`fixed lg:static relative top-0 bottom-0 left-0 z-30 lg:z-20 flex flex-col bg-slate-950/95 lg:bg-slate-900/80 border-r border-slate-800/90 backdrop-blur-md ${
+        className={`fixed lg:static relative top-0 bottom-0 left-0 z-30 lg:z-20 max-w-[85vw] flex flex-col bg-slate-950/95 lg:bg-slate-900/80 border-r border-slate-800/90 backdrop-blur-md ${
           isResizing ? '' : 'transition-transform duration-200 ease-in-out'
         } h-full shrink-0 ${isOpen ? 'translate-x-0' : '-translate-x-full lg:hidden'}`}
       >

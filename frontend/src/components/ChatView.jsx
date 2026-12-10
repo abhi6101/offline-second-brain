@@ -814,7 +814,7 @@ export default function ChatView({ onInspectCitation }) {
   };
 
   return (
-    <div className="flex h-[calc(100vh-80px)] w-full overflow-hidden bg-[#F8FAFC] dark:bg-[#090D16] transition-colors duration-200">
+    <div className="flex h-[calc(100dvh-108px)] lg:h-[calc(100dvh-64px)] w-full overflow-hidden bg-[#F8FAFC] dark:bg-[#090D16] transition-colors duration-200">
       {/* Collapsible ChatGPT-Style History Sidebar */}
       <HistoryDrawer
         isOpen={historyOpen}
@@ -834,16 +834,16 @@ export default function ChatView({ onInspectCitation }) {
       />
 
       {/* Main Chat & Study Area */}
-      <div className="flex-1 flex flex-col h-full max-w-5xl mx-auto w-full px-4 py-3 gap-3 overflow-hidden">
+      <div className="flex-1 flex flex-col h-full max-w-5xl mx-auto w-full px-2.5 sm:px-4 py-2 sm:py-3 gap-2.5 sm:gap-3 overflow-hidden">
         {/* Top Control Bar: Sidebar Toggle, Scope, Tuning, Export */}
         <div
-          className={`bg-slate-900 border rounded-xl px-3.5 py-2 flex flex-wrap items-center justify-between text-xs gap-2 shrink-0 transition-colors duration-300 ${
+          className={`bg-slate-900 border rounded-xl px-2.5 sm:px-3.5 py-2 flex flex-wrap items-center justify-between text-xs gap-2 shrink-0 transition-colors duration-300 ${
             isOnline
               ? 'border-violet-500/40 shadow-sm shadow-violet-500/10'
               : 'border-emerald-500/35 shadow-sm shadow-emerald-500/10'
           }`}
         >
-          <div className="flex items-center gap-2 flex-1 min-w-[240px]">
+          <div className="flex items-center gap-2 flex-1 min-w-0 w-full sm:w-auto">
             <button
               onClick={() => setHistoryOpen(!historyOpen)}
               className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium transition ${
@@ -1349,7 +1349,7 @@ export default function ChatView({ onInspectCitation }) {
               className={`group flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'}`}
             >
               <div
-                className={`max-w-[88%] rounded-2xl p-4 text-xs leading-relaxed space-y-3 ${
+                className={`max-w-[92%] sm:max-w-[85%] rounded-2xl p-3 sm:p-4 text-xs leading-relaxed space-y-3 ${
                   msg.role === 'user'
                     ? isOnline
                       ? 'bg-violet-600 text-white rounded-tr-none'
@@ -1594,7 +1594,7 @@ export default function ChatView({ onInspectCitation }) {
                 : `Attach a PDF or ask from your notes (${STUDY_MODES.find((m) => m.id === studyMode)?.label})...`
             }
             disabled={loading}
-            className={`flex-1 bg-[#FFFFFF] dark:bg-slate-900 border rounded-xl px-4 py-3 text-xs text-[#0F172A] dark:text-white placeholder-[#64748B] dark:placeholder-slate-500 focus:outline-none transition ${
+            className={`flex-1 min-w-0 bg-[#FFFFFF] dark:bg-slate-900 border rounded-xl px-3 sm:px-4 py-2.5 sm:py-3 text-xs text-[#0F172A] dark:text-white placeholder-[#64748B] dark:placeholder-slate-500 focus:outline-none transition ${
               isOnline
                 ? 'border-[#E2E8F0] dark:border-violet-500/35 focus:border-violet-500'
                 : 'border-[#E2E8F0] dark:border-emerald-500/30 focus:border-emerald-500'
@@ -1617,7 +1617,7 @@ export default function ChatView({ onInspectCitation }) {
             <button
               type="button"
               onClick={handleStopGenerating}
-              className="px-5 py-3 bg-red-600 hover:bg-red-500 text-white rounded-xl text-xs font-semibold flex items-center gap-2 transition shadow-lg shadow-red-600/20"
+              className="px-3.5 sm:px-5 py-2.5 sm:py-3 bg-red-600 hover:bg-red-500 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 sm:gap-2 transition shadow-lg shadow-red-600/20 shrink-0"
               title="Stop generating"
             >
               <Square className="w-3.5 h-3.5 fill-current" />
@@ -1627,7 +1627,7 @@ export default function ChatView({ onInspectCitation }) {
             <button
               type="submit"
               disabled={!input.trim()}
-              className={`px-5 py-3 disabled:opacity-50 text-white rounded-xl text-xs font-semibold flex items-center gap-2 transition shadow-lg ${
+              className={`px-3.5 sm:px-5 py-2.5 sm:py-3 disabled:opacity-50 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 sm:gap-2 transition shadow-lg shrink-0 ${
                 isOnline
                   ? 'bg-violet-600 hover:bg-violet-500 shadow-violet-600/20'
                   : 'bg-emerald-600 hover:bg-emerald-500 shadow-emerald-600/20'
