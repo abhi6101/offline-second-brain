@@ -88,7 +88,7 @@ export default function AdminPanel() {
     setActionLoading(true);
     try {
       if (confirmAction.type === 'role') {
-        await api.put(`/admin/users/${confirmAction.userId}/role`, { role: confirmAction.newRole });
+        await api.patch(`/admin/users/${confirmAction.userId}/role`, { role: confirmAction.newRole });
         setAlertMsg({ type: 'success', text: `User role changed to ${confirmAction.newRole}.` });
       } else if (confirmAction.type === 'delete') {
         await api.delete(`/admin/users/${confirmAction.userId}`);
@@ -263,6 +263,7 @@ export default function AdminPanel() {
             <thead className="bg-slate-950/80 text-slate-400 uppercase text-[10px] tracking-wider border-b border-slate-800">
               <tr>
                 <th className="p-3">User</th>
+                <th className="p-3">Email</th>
                 <th className="p-3">Role</th>
                 <th className="p-3">Status</th>
                 <th className="p-3">PDF Quota ({MAX_DOCS_QUOTA})</th>
@@ -282,6 +283,20 @@ export default function AdminPanel() {
                     <td className="p-3 font-medium text-slate-200">
                       <div>{u.username}</div>
                       <span className="text-[10px] font-mono text-slate-500">ID: {u.id}</span>
+                    </td>
+                    <td className="p-3">
+                      <div className="text-slate-300 text-[11px] truncate max-w-[180px]">
+                        {u.email || <span className="text-slate-500 italic">—</span>}
+                      </div>
+                      <span
+                        className={`inline-block mt-0.5 px-1.5 py-0.2 text-[9px] font-semibold rounded-full ${
+                          u.emailVerified
+                            ? 'bg-emerald-500/15 text-emerald-400'
+                            : 'bg-amber-500/15 text-amber-400'
+                        }`}
+                      >
+                        {u.emailVerified ? 'Verified' : 'Unverified'}
+                      </span>
                     </td>
                     <td className="p-3">
                       <span

@@ -6,6 +6,9 @@ import java.time.LocalDateTime;
 public class AdminUserDto {
     private Long id;
     private String username;
+    private String email;
+    private boolean emailVerified;
+    private boolean profileCompleted;
     private Role role;
     private boolean enabled;
     private LocalDateTime createdAt;
@@ -38,6 +41,15 @@ public class AdminUserDto {
 
     public String getUsername() { return username; }
     public void setUsername(String username) { this.username = username; }
+
+    public String getEmail() { return email; }
+    public void setEmail(String email) { this.email = email; }
+
+    public boolean isEmailVerified() { return emailVerified; }
+    public void setEmailVerified(boolean emailVerified) { this.emailVerified = emailVerified; }
+
+    public boolean isProfileCompleted() { return profileCompleted; }
+    public void setProfileCompleted(boolean profileCompleted) { this.profileCompleted = profileCompleted; }
 
     public Role getRole() { return role; }
     public void setRole(Role role) { this.role = role; }
