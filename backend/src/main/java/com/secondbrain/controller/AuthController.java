@@ -2,13 +2,20 @@ package com.secondbrain.controller;
 
 import com.secondbrain.dto.AuthRequest;
 import com.secondbrain.dto.AuthResponse;
+import com.secondbrain.dto.RegisterRequest;
+import com.secondbrain.dto.RequestOtpRequest;
 import com.secondbrain.dto.UserDto;
+import com.secondbrain.dto.VerifyOtpRequest;
 import com.secondbrain.model.Role;
 import com.secondbrain.model.User;
 import com.secondbrain.repository.UserRepository;
 import com.secondbrain.security.JwtUtils;
 import com.secondbrain.security.UserPrincipal;
+import com.secondbrain.service.EmailService;
+import com.secondbrain.service.OtpService;
 import jakarta.validation.Valid;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -27,15 +34,86 @@ public class AuthController {
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtUtils jwtUtils;
+    private final OtpService otpService;
 
     public AuthController(AuthenticationManager authenticationManager,
                           UserRepository userRepository,
                           PasswordEncoder passwordEncoder,
-                          JwtUtils jwtUtils) {
+                          JwtUtils jwtUtils,
+                          OtpService otpService) {
         this.authenticationManager = authenticationManager;
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtUtils = jwtUtils;
+        this.otpService = otpService;
+    }
+
+    @GetMapping("/signup-status")
+    public ResponseEntity<?> signupStatus(@RequestParam String email) {
+        try {
+            return ResponseEntity.ok(otpService.getSignupStatus(email));
+        } catch (OtpService.BadRequestException ex) {
+            return ResponseEntity.badRequest().body(Map.of("message", ex.getMessage()));
+        }
+    }
+
+    @PostMapping("/request-otp")
+    public ResponseEntity<?> requestOtp(@Valid @RequestBody RequestOtpRequest request) {
+        try {
+            return ResponseEntity.ok(otpService.requestOtp(request.getEmail()));
+        } catch (OtpService.ConflictException ex) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("message", ex.getMessage()));
+        } catch (OtpService.CooldownException ex) {
+            return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).body(Map.of(
+                "message", ex.getMessage(),
+                "retryAfterSeconds", ex.getRetryAfterSeconds()
+            ));
+        } catch (OtpService.BadRequestException ex) {
+            return ResponseEntity.badRequest().body(Map.of("message", ex.getMessage()));
+        } catch (EmailService.MailDeliveryException ex) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(Map.of(
+                "code", "MAIL_SERVICE_UNAVAILABLE",
+                "message", ex.getMessage()
+            ));
+        }
+    }
+
+    @PostMapping("/verify-otp")
+    public ResponseEntity<?> verifyOtp(@Valid @RequestBody VerifyOtpRequest request) {
+        try {
+            String verificationToken = otpService.verifyOtp(request.getEmail(), request.getOtp());
+            long expiresAt = System.currentTimeMillis() + (15 * 60 * 1000L);
+            return ResponseEntity.ok(Map.of(
+                "verificationToken", verificationToken,
+                "email", otpService.normalizeEmail(request.getEmail()),
+                "expiresAt", expiresAt,
+                "message", "Email verified successfully."
+            ));
+        } catch (OtpService.TooManyAttemptsException ex) {
+            return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).body(Map.of("message", ex.getMessage()));
+        } catch (OtpService.BadRequestException ex) {
+            return ResponseEntity.badRequest().body(Map.of("message", ex.getMessage()));
+        }
+    }
+
+    @PostMapping("/register")
+    public ResponseEntity<?> register(@Valid @RequestBody RegisterRequest request) {
+        try {
+            AuthResponse response = otpService.registerWithVerifiedEmail(
+                request.getVerificationToken(),
+                request.getUsername(),
+                request.getPassword()
+            );
+            return ResponseEntity.ok(response);
+        } catch (OtpService.ConflictException ex) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("message", ex.getMessage()));
+        } catch (OtpService.BadRequestException ex) {
+            return ResponseEntity.badRequest().body(Map.of("message", ex.getMessage()));
+        } catch (DataIntegrityViolationException ex) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of(
+                "message", "An account with this email or username already exists."
+            ));
+        }
     }
 
     @PostMapping("/signup")

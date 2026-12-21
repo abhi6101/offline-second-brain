@@ -64,9 +64,45 @@ public class JwtUtils {
         return claims.get("userId", Long.class);
     }
 
+    private static final long EMAIL_VERIFICATION_EXPIRATION_MS = 15 * 60 * 1000L; // 15 minutes
+    public static final String PURPOSE_EMAIL_VERIFICATION = "EMAIL_VERIFICATION";
+
+    public String generateEmailVerificationToken(String emailNormalized) {
+        Date now = new Date();
+        Date expiryDate = new Date(now.getTime() + EMAIL_VERIFICATION_EXPIRATION_MS);
+
+        return Jwts.builder()
+                .subject(emailNormalized)
+                .claim("purpose", PURPOSE_EMAIL_VERIFICATION)
+                .issuedAt(now)
+                .expiration(expiryDate)
+                .signWith(getSigningKey(), Jwts.SIG.HS256)
+                .compact();
+    }
+
+    public String extractVerifiedEmail(String verificationToken) {
+        Claims claims = Jwts.parser()
+                .verifyWith(getSigningKey())
+                .build()
+                .parseSignedClaims(verificationToken)
+                .getPayload();
+        String purpose = claims.get("purpose", String.class);
+        if (!PURPOSE_EMAIL_VERIFICATION.equals(purpose)) {
+            throw new IllegalArgumentException("Invalid verification token purpose");
+        }
+        String email = claims.getSubject();
+        if (email == null || email.isBlank()) {
+            throw new IllegalArgumentException("Verification token missing email subject");
+        }
+        return email;
+    }
+
     public boolean validateToken(String authToken) {
         try {
-            Jwts.parser().verifyWith(getSigningKey()).build().parseSignedClaims(authToken);
+            Claims claims = Jwts.parser().verifyWith(getSigningKey()).build().parseSignedClaims(authToken).getPayload();
+            if (PURPOSE_EMAIL_VERIFICATION.equals(claims.get("purpose", String.class))) {
+                return false;
+            }
             return true;
         } catch (JwtException | IllegalArgumentException e) {
             logger.error("Invalid JWT token: {}", e.getMessage());

@@ -62,6 +62,55 @@ export function AuthProvider({ children }) {
     return userData;
   };
 
+  const getSignupStatus = async (email) => {
+    const res = await api.get('/auth/signup-status', { params: { email } });
+    return res.data;
+  };
+
+  const requestOtp = async (email) => {
+    const res = await api.post('/auth/request-otp', { email });
+    return res.data;
+  };
+
+  const verifyOtp = async (email, otp) => {
+    const res = await api.post('/auth/verify-otp', { email, otp });
+    return res.data;
+  };
+
+  const registerWithOtp = async ({ verificationToken, password }) => {
+    const res = await api.post('/auth/register', { verificationToken, password });
+    const { token: jwtToken, user: userData } = res.data;
+    localStorage.setItem('token', jwtToken);
+    localStorage.setItem('user', JSON.stringify(userData));
+    clearLegacyLocalStore();
+    setToken(jwtToken);
+    setUser(userData);
+    return userData;
+  };
+
+  const updateOnboardingProfile = async ({ username, displayName }) => {
+    const res = await api.patch('/users/me/profile', { username, displayName });
+    const { user: userData, token: refreshedToken } = res.data;
+    if (refreshedToken) {
+      localStorage.setItem('token', refreshedToken);
+      setToken(refreshedToken);
+    }
+    if (userData) {
+      setUser(userData);
+      localStorage.setItem('user', JSON.stringify(userData));
+    }
+    return res.data;
+  };
+
+  const skipOnboardingProfile = async () => {
+    const res = await api.post('/users/me/profile/skip');
+    if (res.data?.user) {
+      setUser(res.data.user);
+      localStorage.setItem('user', JSON.stringify(res.data.user));
+    }
+    return res.data;
+  };
+
   const logout = () => {
     localStorage.removeItem('token');
     localStorage.removeItem('user');
@@ -83,6 +132,12 @@ export function AuthProvider({ children }) {
     isAdmin: user?.role === 'ROLE_ADMIN',
     login,
     signup,
+    getSignupStatus,
+    requestOtp,
+    verifyOtp,
+    registerWithOtp,
+    updateOnboardingProfile,
+    skipOnboardingProfile,
     logout,
     updateUser,
   };

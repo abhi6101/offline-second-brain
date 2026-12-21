@@ -8,14 +8,16 @@ import DocumentLibrary from './components/DocumentLibrary';
 import EvalDashboard from './components/EvalDashboard';
 import AdminPanel from './components/AdminPanel';
 import PageInspectorModal from './components/PageInspectorModal';
+import ProfileOnboardingModal from './components/ProfileOnboardingModal';
 import { Loader2 } from 'lucide-react';
 
 export default function App() {
-  const { isAuthenticated, isAdmin, loading } = useAuth();
+  const { isAuthenticated, user, isAdmin, loading } = useAuth();
   const [pathname, setPathname] = useState(() => window.location.pathname || '/');
   const [search, setSearch] = useState(() => window.location.search || '');
   const [activeTab, setActiveTab] = useState('qa');
   const [inspectedCitation, setInspectedCitation] = useState(null);
+  const [onboardingDismissed, setOnboardingDismissed] = useState(false);
 
   const navigate = useCallback((to, { replace = false } = {}) => {
     const target = to || '/';
@@ -98,6 +100,12 @@ export default function App() {
           onClose={() => setInspectedCitation(null)}
         />
       )}
+
+      {/* Post-Signup Profile Onboarding Popup */}
+      <ProfileOnboardingModal
+        isOpen={Boolean(isAuthenticated && user && user.profileCompleted === false && !onboardingDismissed)}
+        onDismiss={() => setOnboardingDismissed(true)}
+      />
     </div>
   );
 }

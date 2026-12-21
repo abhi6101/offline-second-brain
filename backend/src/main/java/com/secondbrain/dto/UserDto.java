@@ -12,6 +12,8 @@ public class UserDto {
     private boolean enabled;
     private String displayName;
     private String email;
+    private boolean emailVerified;
+    private boolean profileCompleted;
     private String institution;
     private String studyFocus;
     private String bio;
@@ -31,6 +33,8 @@ public class UserDto {
         UserDto dto = new UserDto(user.getId(), user.getUsername(), user.getRole(), user.isEnabled());
         dto.setDisplayName(user.getDisplayName());
         dto.setEmail(user.getEmail());
+        dto.setEmailVerified(user.isEmailVerified());
+        dto.setProfileCompleted(user.isProfileCompleted());
         dto.setInstitution(user.getInstitution());
         dto.setStudyFocus(user.getStudyFocus());
         dto.setBio(user.getBio());
@@ -55,6 +59,12 @@ public class UserDto {
 
     public String getEmail() { return email; }
     public void setEmail(String email) { this.email = email; }
+
+    public boolean isEmailVerified() { return emailVerified; }
+    public void setEmailVerified(boolean emailVerified) { this.emailVerified = emailVerified; }
+
+    public boolean isProfileCompleted() { return profileCompleted; }
+    public void setProfileCompleted(boolean profileCompleted) { this.profileCompleted = profileCompleted; }
 
     public String getInstitution() { return institution; }
     public void setInstitution(String institution) { this.institution = institution; }

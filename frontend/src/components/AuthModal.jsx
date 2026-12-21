@@ -16,6 +16,8 @@ import {
   Shield,
   Mail,
   Sparkles,
+  KeyRound,
+  RefreshCw,
 } from 'lucide-react';
 
 function InputField({
@@ -168,30 +170,99 @@ export default function AuthModal({ onBackHome, initialMode = 'login' }) {
   const [loading, setLoading] = useState(false);
   const [usernameTouched, setUsernameTouched] = useState(false);
   const [passwordTouched, setPasswordTouched] = useState(false);
+  const SIGNUP_DRAFT_KEY = 'sb_signup_draft';
+
+  const loadSignupDraft = () => {
+    try {
+      const raw = sessionStorage.getItem(SIGNUP_DRAFT_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (parsed?.verificationToken && parsed?.email && Number(parsed.expiresAt) > Date.now()) {
+        return parsed;
+      }
+      sessionStorage.removeItem(SIGNUP_DRAFT_KEY);
+    } catch {
+      // ignore storage error
+    }
+    return null;
+  };
+
+  const saveSignupDraft = (draft) => {
+    try {
+      sessionStorage.setItem(SIGNUP_DRAFT_KEY, JSON.stringify(draft));
+    } catch {
+      // ignore storage error
+    }
+  };
+
+  const clearSignupDraft = () => {
+    try {
+      sessionStorage.removeItem(SIGNUP_DRAFT_KEY);
+    } catch {
+      // ignore storage error
+    }
+  };
+
+  const initialDraft = initialMode === 'signup' ? loadSignupDraft() : null;
+
   const [usernameValid, setUsernameValid] = useState(false);
   const [passwordValid, setPasswordValid] = useState(false);
   const [formErrors, setFormErrors] = useState({ username: '', password: '' });
+  const [signupStep, setSignupStep] = useState(initialDraft ? 3 : 1); // 1: Email, 2: Verify OTP, 3: Account Setup
+  const [email, setEmail] = useState(initialDraft?.email || '');
+  const [otp, setOtp] = useState('');
+  const [verificationToken, setVerificationToken] = useState(initialDraft?.verificationToken || '');
+  const [verifiedEmail, setVerifiedEmail] = useState(initialDraft?.email || '');
+  const [resendCooldown, setResendCooldown] = useState(0);
+  const [infoMessage, setInfoMessage] = useState('');
   const formRef = useRef(null);
 
-  const { login, signup } = useAuth();
+  const { login, getSignupStatus, requestOtp, verifyOtp, registerWithOtp } = useAuth();
   const { theme, toggleTheme } = useTheme();
 
   useEffect(() => {
-    setMode(initialMode === 'signup' ? 'signup' : 'login');
+    if (resendCooldown <= 0) return;
+    const timer = setTimeout(() => setResendCooldown((prev) => Math.max(0, prev - 1)), 1000);
+    return () => clearTimeout(timer);
+  }, [resendCooldown]);
+
+  useEffect(() => {
+    const nextMode = initialMode === 'signup' ? 'signup' : 'login';
+    setMode(nextMode);
     setError('');
     setFormErrors({ username: '', password: '' });
     setUsernameTouched(false);
     setPasswordTouched(false);
     setUsernameValid(false);
     setPasswordValid(false);
+    const draft = nextMode === 'signup' ? loadSignupDraft() : null;
+    if (draft) {
+      setSignupStep(3);
+      setEmail(draft.email);
+      setVerifiedEmail(draft.email);
+      setVerificationToken(draft.verificationToken);
+    } else {
+      setSignupStep(1);
+      setEmail('');
+      setVerificationToken('');
+      setVerifiedEmail('');
+    }
+    setOtp('');
+    setResendCooldown(0);
+    setInfoMessage('');
     setTimeout(() => formRef.current?.querySelector('input')?.focus(), 100);
   }, [initialMode]);
 
   const validateUsername = (value) => {
-    if (!value) return 'Username is required';
-    if (value.length < 3) return 'Username must be at least 3 characters';
-    if (value.length > 30) return 'Username must be less than 30 characters';
-    if (!/^[a-zA-Z0-9_-]+$/.test(value)) return 'Only letters, numbers, _ and - allowed';
+    const trimmed = (value || '').trim();
+    if (mode === 'login') {
+      if (!trimmed) return 'Email is required';
+      return '';
+    }
+    if (!trimmed) return 'Username is required';
+    if (trimmed.length < 3) return 'Username must be at least 3 characters';
+    if (trimmed.length > 30) return 'Username must be less than 30 characters';
+    if (!/^[a-zA-Z0-9_-]+$/.test(trimmed)) return 'Only letters, numbers, _ and - allowed';
     return '';
   };
 
@@ -238,18 +309,123 @@ export default function AuthModal({ onBackHome, initialMode = 'login' }) {
     setPasswordValid(!err);
   };
 
+  const handleRequestOtp = async (e) => {
+    if (e) e.preventDefault();
+    setError('');
+    setInfoMessage('');
+
+    const normalized = email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized)) {
+      setError('Please enter a valid email address.');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const statusData = await getSignupStatus(normalized);
+      if (statusData?.status === 'REGISTERED') {
+        clearSignupDraft();
+        setMode('login');
+        setUsername(normalized);
+        setPassword('');
+        setError('');
+        setInfoMessage('An account with this email already exists. Please sign in.');
+        return;
+      }
+      if (statusData?.status === 'VERIFIED_PENDING_PASSWORD' && statusData.verificationToken) {
+        const exp = Number(statusData.expiresAt) || (Date.now() + 15 * 60 * 1000);
+        saveSignupDraft({
+          email: normalized,
+          verificationToken: statusData.verificationToken,
+          expiresAt: exp,
+        });
+        setEmail(normalized);
+        setVerifiedEmail(normalized);
+        setVerificationToken(statusData.verificationToken);
+        setSignupStep(3);
+        setInfoMessage('Email already verified. Set your password to complete signup.');
+        return;
+      }
+
+      const data = await requestOtp(normalized);
+      if (data?.status === 'VERIFIED_PENDING_PASSWORD' && data.verificationToken) {
+        const exp = Number(data.expiresAt) || (Date.now() + 15 * 60 * 1000);
+        saveSignupDraft({
+          email: normalized,
+          verificationToken: data.verificationToken,
+          expiresAt: exp,
+        });
+        setEmail(normalized);
+        setVerifiedEmail(normalized);
+        setVerificationToken(data.verificationToken);
+        setSignupStep(3);
+        setInfoMessage(data.message || 'Email already verified. Set your password to complete signup.');
+        return;
+      }
+
+      setEmail(normalized);
+      setOtp('');
+      setSignupStep(2);
+      setResendCooldown(data?.cooldownSeconds || 60);
+      setInfoMessage(data?.message || 'Verification code sent. Please check your inbox.');
+    } catch (err) {
+      const data = err.response?.data;
+      if (data?.retryAfterSeconds) {
+        setResendCooldown(Number(data.retryAfterSeconds));
+      }
+      setError(data?.message || 'Unable to send verification code. Please try again.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleVerifyOtp = async (e) => {
+    e.preventDefault();
+    setError('');
+    setInfoMessage('');
+
+    const trimmedOtp = otp.trim();
+    if (!/^\d{6}$/.test(trimmedOtp)) {
+      setError('Please enter the 6-digit numeric OTP sent to your email.');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const data = await verifyOtp(email.trim().toLowerCase(), trimmedOtp);
+      const verifiedAddr = data.email || email.trim().toLowerCase();
+      const exp = Number(data.expiresAt) || (Date.now() + 15 * 60 * 1000);
+      saveSignupDraft({
+        email: verifiedAddr,
+        verificationToken: data.verificationToken,
+        expiresAt: exp,
+      });
+      setVerificationToken(data.verificationToken);
+      setVerifiedEmail(verifiedAddr);
+      setSignupStep(3);
+      setInfoMessage('');
+    } catch (err) {
+      setError(err.response?.data?.message || 'Invalid or expired verification code.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
+    setInfoMessage('');
 
-    const usernameErr = validateUsername(username);
+    const usernameErr = mode === 'login' ? validateUsername(username) : '';
     const passwordErr = validatePassword(password);
 
     if (usernameErr || passwordErr) {
       setFormErrors({ username: usernameErr, password: passwordErr });
-      setUsernameTouched(true);
+      if (mode === 'login') {
+        setUsernameTouched(true);
+        setUsernameValid(!usernameErr);
+      }
       setPasswordTouched(true);
-      setUsernameValid(!usernameErr);
       setPasswordValid(!passwordErr);
       return;
     }
@@ -260,7 +436,8 @@ export default function AuthModal({ onBackHome, initialMode = 'login' }) {
       if (mode === 'login') {
         await login(username, password);
       } else {
-        await signup(username, password);
+        await registerWithOtp({ verificationToken, password });
+        clearSignupDraft();
       }
     } catch (err) {
       const msg = err.response?.data?.message || 'Authentication failed. Please verify credentials.';
@@ -273,6 +450,7 @@ export default function AuthModal({ onBackHome, initialMode = 'login' }) {
   const switchMode = (newMode) => {
     setMode(newMode);
     setError('');
+    setInfoMessage('');
     setFormErrors({ username: '', password: '' });
     setUsernameTouched(false);
     setPasswordTouched(false);
@@ -281,10 +459,19 @@ export default function AuthModal({ onBackHome, initialMode = 'login' }) {
     setUsername('');
     setPassword('');
     setShowPassword(false);
+    clearSignupDraft();
+    setSignupStep(1);
+    setEmail('');
+    setOtp('');
+    setVerificationToken('');
+    setVerifiedEmail('');
+    setResendCooldown(0);
     setTimeout(() => formRef.current?.querySelector('input')?.focus(), 100);
   };
 
-  const isFormValid = Boolean(username.trim() && password);
+  const isFormValid = mode === 'login'
+    ? Boolean(username.trim() && password)
+    : Boolean(password);
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-[#F8FAFC] via-[#F1F5F9] to-[#E2E8F0] dark:from-[#090D16] dark:via-[#0F172A] dark:to-[#1E293B] text-[#0F172A] dark:text-slate-100 flex flex-col transition-colors duration-300">
@@ -408,6 +595,14 @@ export default function AuthModal({ onBackHome, initialMode = 'login' }) {
               </div>
             </div>
 
+            {/* Info Banner */}
+            {infoMessage && (
+              <div className="mb-5 p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 text-emerald-700 dark:text-emerald-300 text-xs flex items-center gap-2.5 animate-slide-down">
+                <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+                <span>{infoMessage}</span>
+              </div>
+            )}
+
             {/* Global Error */}
             {error && (
               <div
@@ -418,36 +613,219 @@ export default function AuthModal({ onBackHome, initialMode = 'login' }) {
                   <AlertCircle className="w-5 h-5 text-red-500" />
                 </div>
                 <div className="flex-1">
-                  <p className="font-medium">Authentication failed</p>
+                  <p className="font-medium">
+                    {mode === 'login' ? 'Authentication failed' : 'Verification issue'}
+                  </p>
                   <p className="text-sm mt-0.5 opacity-90">{error}</p>
                 </div>
               </div>
             )}
 
+            {/* Signup 3-Step Indicator */}
+            {mode === 'signup' && (
+              <div className="mb-6 grid grid-cols-3 gap-2 text-[11px] font-semibold">
+                {[
+                  { step: 1, label: '1. Email' },
+                  { step: 2, label: '2. Verify OTP' },
+                  { step: 3, label: '3. Account' },
+                ].map((item) => {
+                  const active = signupStep === item.step;
+                  const done = signupStep > item.step;
+                  return (
+                    <div
+                      key={item.step}
+                      className={`py-1.5 px-2 rounded-lg text-center border transition-colors ${
+                        active
+                          ? 'bg-[#4285F4]/10 border-[#4285F4]/40 text-[#2563EB] dark:text-blue-400'
+                          : done
+                          ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-600 dark:text-emerald-400'
+                          : 'bg-[#F8FAFC] dark:bg-slate-950 border-[#E2E8F0] dark:border-slate-800 text-slate-400'
+                      }`}
+                    >
+                      {item.label}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
             {/* Form */}
+            {mode === 'signup' && signupStep === 1 ? (
+              <form onSubmit={handleRequestOtp} className="space-y-5" noValidate>
+                <InputField
+                  label="Email Address"
+                  type="email"
+                  value={email}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    if (error) setError('');
+                  }}
+                  placeholder="you@college.edu"
+                  icon={Mail}
+                  autoFocus={true}
+                  disabled={loading}
+                  autoComplete="email"
+                />
+
+                <button
+                  type="submit"
+                  disabled={loading || !email.trim()}
+                  className={`w-full py-3.5 rounded-xl font-semibold text-sm flex items-center justify-center gap-2 transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-offset-2 ${
+                    loading
+                      ? 'bg-[#4285F4]/60 text-white cursor-wait'
+                      : !email.trim()
+                      ? 'bg-slate-300 dark:bg-slate-700 text-slate-500 dark:text-slate-400 cursor-not-allowed'
+                      : 'bg-gradient-to-r from-[#4285F4] to-[#3367D6] text-white hover:from-[#3367D6] hover:to-[#2554C7] shadow-lg shadow-[#4285F4]/30 cursor-pointer'
+                  }`}
+                >
+                  {loading ? (
+                    <>
+                      <span className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                      <span>Sending OTP…</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>Send OTP</span>
+                      <ArrowRight className="w-4.5 h-4.5" />
+                    </>
+                  )}
+                </button>
+              </form>
+            ) : mode === 'signup' && signupStep === 2 ? (
+              <form onSubmit={handleVerifyOtp} className="space-y-5" noValidate>
+                <div className="flex items-center justify-between text-xs bg-[#F8FAFC] dark:bg-slate-950 border border-[#E2E8F0] dark:border-slate-800 rounded-xl px-3.5 py-2.5">
+                  <span className="text-[#334155] dark:text-slate-300 truncate">
+                    Code sent to <strong className="text-[#0F172A] dark:text-white">{email}</strong>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSignupStep(1);
+                      setOtp('');
+                      setError('');
+                      setInfoMessage('');
+                    }}
+                    className="text-[#4285F4] hover:underline font-semibold shrink-0 ml-2"
+                  >
+                    Change Email
+                  </button>
+                </div>
+
+                <InputField
+                  label="6-Digit Verification Code"
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={otp}
+                  onChange={(e) => {
+                    setOtp(e.target.value.replace(/\D/g, '').slice(0, 6));
+                    if (error) setError('');
+                  }}
+                  placeholder="123456"
+                  icon={KeyRound}
+                  autoFocus={true}
+                  disabled={loading}
+                  autoComplete="one-time-code"
+                />
+
+                <button
+                  type="submit"
+                  disabled={loading || otp.trim().length !== 6}
+                  className={`w-full py-3.5 rounded-xl font-semibold text-sm flex items-center justify-center gap-2 transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-offset-2 ${
+                    loading
+                      ? 'bg-[#4285F4]/60 text-white cursor-wait'
+                      : otp.trim().length !== 6
+                      ? 'bg-slate-300 dark:bg-slate-700 text-slate-500 dark:text-slate-400 cursor-not-allowed'
+                      : 'bg-gradient-to-r from-[#4285F4] to-[#3367D6] text-white hover:from-[#3367D6] hover:to-[#2554C7] shadow-lg shadow-[#4285F4]/30 cursor-pointer'
+                  }`}
+                >
+                  {loading ? (
+                    <>
+                      <span className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                      <span>Verifying…</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>Verify</span>
+                      <ArrowRight className="w-4.5 h-4.5" />
+                    </>
+                  )}
+                </button>
+
+                <div className="flex items-center justify-center">
+                  <button
+                    type="button"
+                    disabled={loading || resendCooldown > 0}
+                    onClick={handleRequestOtp}
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#4285F4] disabled:text-slate-400 hover:underline disabled:no-underline transition"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>
+                      {resendCooldown > 0 ? `Resend OTP (${resendCooldown}s)` : 'Resend OTP'}
+                    </span>
+                  </button>
+                </div>
+              </form>
+            ) : (
             <form onSubmit={handleSubmit} className="space-y-5" noValidate>
-              {/* Username Field */}
-              <InputField
-                label="Username"
-                type="text"
-                value={username}
-                onChange={handleUsernameChange}
-                onBlur={handleUsernameBlur}
-                placeholder="Enter your username"
-                icon={User}
-                error={usernameTouched ? formErrors.username : undefined}
-                success={mode === 'signup' && usernameValid && usernameTouched ? 'Username available' : undefined}
-                autoFocus={true}
-                disabled={loading}
-                autoComplete="username"
-                aria-describedby={
-                  usernameTouched && formErrors.username
-                    ? 'username-error'
-                    : mode === 'signup' && usernameValid && usernameTouched
-                    ? 'username-success'
-                    : undefined
-                }
-              />
+              {mode === 'signup' && verifiedEmail && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 text-xs">
+                    <span className="inline-flex items-center gap-2 text-emerald-700 dark:text-emerald-300 font-medium truncate">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+                      <span className="truncate">{verifiedEmail}</span>
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-mono text-[10px] font-semibold shrink-0">
+                      Verified
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-end gap-3 text-[11px] text-[#64748B] dark:text-slate-400">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        clearSignupDraft();
+                        setSignupStep(1);
+                        setVerificationToken('');
+                        setVerifiedEmail('');
+                        setError('');
+                        setInfoMessage('');
+                      }}
+                      className="text-[#4285F4] hover:underline font-medium"
+                    >
+                      Change Email
+                    </button>
+                    <span>·</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const targetEmail = verifiedEmail;
+                        switchMode('login');
+                        setUsername(targetEmail);
+                      }}
+                      className="text-[#4285F4] hover:underline font-medium"
+                    >
+                      Sign In instead
+                    </button>
+                  </div>
+                </div>
+              )}
+              {/* Email (Sign In only — Step 3 Signup collects only Password) */}
+              {mode === 'login' && (
+                <InputField
+                  label="Email Address"
+                  type="email"
+                  value={username}
+                  onChange={handleUsernameChange}
+                  onBlur={handleUsernameBlur}
+                  placeholder="you@college.edu"
+                  icon={Mail}
+                  error={usernameTouched ? formErrors.username : undefined}
+                  autoFocus={true}
+                  disabled={loading}
+                  autoComplete="email"
+                  aria-describedby={usernameTouched && formErrors.username ? 'username-error' : undefined}
+                />
+              )}
 
               {/* Password Field */}
               <InputField
@@ -515,6 +893,7 @@ export default function AuthModal({ onBackHome, initialMode = 'login' }) {
                 )}
               </button>
             </form>
+            )}
           </div>
         </div>
       </main>

@@ -50,10 +50,12 @@ public class DataInitializer implements CommandLineRunner {
             existing.setUsername(cleanUsername);
             existing.setPasswordHash(passwordEncoder.encode(adminPassword));
             existing.setRole(Role.ROLE_ADMIN);
+            existing.setProfileCompleted(true);
             userRepository.save(existing);
             logger.info("Updated administrator '{}' credentials.", cleanUsername);
         } else {
             User admin = new User(cleanUsername, passwordEncoder.encode(adminPassword), Role.ROLE_ADMIN);
+            admin.setProfileCompleted(true);
             userRepository.save(admin);
             logger.info("Default administrator seeded: '{}' with role ROLE_ADMIN", cleanUsername);
         }
