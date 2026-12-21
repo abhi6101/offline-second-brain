@@ -55,11 +55,13 @@ spring:
         smtp:
           auth: true
           starttls:
-            enable: true
-            required: true
-          connectiontimeout: 5000
-          timeout: 5000
-          writetimeout: 5000
+            enable: ${MAIL_STARTTLS:true}
+            required: ${MAIL_STARTTLS:true}
+          ssl:
+            enable: ${MAIL_SSL:false}
+          connectiontimeout: 15000
+          timeout: 15000
+          writetimeout: 15000
 
 app:
   mail:
