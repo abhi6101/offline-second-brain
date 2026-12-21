@@ -74,6 +74,14 @@ const MARKDOWN_COMPONENTS = {
     ),
 };
 
+const formatModelLabel = (modelId) => {
+  const raw = (modelId || '').trim();
+  if (!raw) return 'Cloud AI';
+  if (raw.toLowerCase() === 'gemini-3.5-flash-lite') return 'Gemini 3.5 Flash-Lite';
+  if (raw.toLowerCase() === 'gemini-2.5-flash') return 'Gemini 2.5 Flash';
+  return raw;
+};
+
 const stripInlineCitations = (text) =>
   (text || '')
     .replace(/\s*\[(?:File|Source|Earlier Chat):[^\]]*\]/gi, '')
@@ -1015,7 +1023,7 @@ export default function ChatView({ onInspectCitation }) {
           <div className="flex items-center gap-2 flex-1 min-w-0 w-full sm:w-auto">
             <button
               onClick={() => setHistoryOpen(!historyOpen)}
-              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium transition ${
+              className={`h-8 flex items-center gap-1.5 px-2.5 rounded-lg border text-xs font-medium transition shrink-0 ${
                 historyOpen
                   ? 'bg-blue-600/20 text-blue-400 border-blue-500/40'
                   : 'bg-slate-950/60 hover:bg-slate-800 text-slate-300 border-slate-800'
@@ -1048,16 +1056,17 @@ export default function ChatView({ onInspectCitation }) {
                 </select>
               </>
             ) : (
-              <div className="flex items-center gap-1.5 text-[11px] text-indigo-300 px-2 py-1 bg-indigo-500/10 border border-indigo-500/20 rounded-lg truncate">
+              <div
+                className="h-8 inline-flex items-center gap-1.5 text-[11px] font-medium text-indigo-300 px-2.5 bg-indigo-500/10 border border-indigo-500/20 rounded-lg whitespace-nowrap shrink-0"
+                title={`Online mode (${onlineModel || 'Cloud AI'}) — No offline PDF connection`}
+              >
                 <Globe className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
-                <span className="truncate">
-                  Online ChatGPT ({onlineModel || 'Cloud AI'}) — No offline PDF connection
-                </span>
+                <span>{formatModelLabel(onlineModel)}</span>
               </div>
             )}
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-1.5 flex-wrap">
             {/* Live Local AI Status Indicator */}
             <button
               type="button"
@@ -1070,7 +1079,7 @@ export default function ChatView({ onInspectCitation }) {
                   ? 'Local AI (Ollama) is Offline or unreachable — Click to recheck'
                   : 'Checking Local AI (Ollama) status...'
               }
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-medium transition shrink-0 ${
+              className={`h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg border text-[11px] font-medium whitespace-nowrap transition shrink-0 ${
                 localAiStatus === 'online'
                   ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/15'
                   : localAiStatus === 'offline'
@@ -1153,7 +1162,7 @@ export default function ChatView({ onInspectCitation }) {
               <button
                 type="button"
                 onClick={() => setShowOnlineSettings(!showOnlineSettings)}
-                className={`flex items-center gap-1 px-2.5 py-1 text-[11px] rounded-lg border transition ${
+                className={`h-8 flex items-center gap-1 px-2.5 text-[11px] rounded-lg border whitespace-nowrap transition shrink-0 ${
                   showOnlineSettings
                     ? 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40'
                     : 'bg-slate-950/60 hover:bg-slate-800 text-slate-300 border-slate-800'
@@ -1170,7 +1179,7 @@ export default function ChatView({ onInspectCitation }) {
               <button
                 type="button"
                 onClick={() => setToolsMenuOpen((o) => !o)}
-                className={`p-1.5 rounded-lg border transition ${
+                className={`h-8 w-8 inline-flex items-center justify-center rounded-lg border transition ${
                   toolsMenuOpen
                     ? 'bg-slate-800 text-white border-slate-700'
                     : 'bg-slate-950/60 hover:bg-slate-800 text-slate-400 hover:text-slate-200 border-slate-800'
