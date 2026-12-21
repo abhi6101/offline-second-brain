@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS email_verifications (
 -- Ensure users table has email_verified & profile_completed columns and case-insensitive unique email index
 ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_completed BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS username_changed_at TIMESTAMPTZ;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_lower_unique
     ON users (LOWER(email))
     WHERE email IS NOT NULL;

@@ -3,6 +3,8 @@ package com.secondbrain.dto;
 import com.secondbrain.model.Role;
 import com.secondbrain.model.User;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDateTime;
 
 public class UserDto {
@@ -14,6 +16,8 @@ public class UserDto {
     private String email;
     private boolean emailVerified;
     private boolean profileCompleted;
+    private Instant usernameChangedAt;
+    private Instant nextUsernameChangeAt;
     private String institution;
     private String studyFocus;
     private String bio;
@@ -35,6 +39,10 @@ public class UserDto {
         dto.setEmail(user.getEmail());
         dto.setEmailVerified(user.isEmailVerified());
         dto.setProfileCompleted(user.isProfileCompleted());
+        dto.setUsernameChangedAt(user.getUsernameChangedAt());
+        if (user.getUsernameChangedAt() != null) {
+            dto.setNextUsernameChangeAt(user.getUsernameChangedAt().plus(Duration.ofDays(15)));
+        }
         dto.setInstitution(user.getInstitution());
         dto.setStudyFocus(user.getStudyFocus());
         dto.setBio(user.getBio());
@@ -65,6 +73,12 @@ public class UserDto {
 
     public boolean isProfileCompleted() { return profileCompleted; }
     public void setProfileCompleted(boolean profileCompleted) { this.profileCompleted = profileCompleted; }
+
+    public Instant getUsernameChangedAt() { return usernameChangedAt; }
+    public void setUsernameChangedAt(Instant usernameChangedAt) { this.usernameChangedAt = usernameChangedAt; }
+
+    public Instant getNextUsernameChangeAt() { return nextUsernameChangeAt; }
+    public void setNextUsernameChangeAt(Instant nextUsernameChangeAt) { this.nextUsernameChangeAt = nextUsernameChangeAt; }
 
     public String getInstitution() { return institution; }
     public void setInstitution(String institution) { this.institution = institution; }

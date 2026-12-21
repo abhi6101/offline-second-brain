@@ -111,6 +111,20 @@ export function AuthProvider({ children }) {
     return res.data;
   };
 
+  const updateUsername = async (username) => {
+    const res = await api.patch('/users/me/username', { username });
+    const { user: userData, token: refreshedToken } = res.data;
+    if (refreshedToken) {
+      localStorage.setItem('token', refreshedToken);
+      setToken(refreshedToken);
+    }
+    if (userData) {
+      setUser(userData);
+      localStorage.setItem('user', JSON.stringify(userData));
+    }
+    return res.data;
+  };
+
   const logout = () => {
     localStorage.removeItem('token');
     localStorage.removeItem('user');
@@ -138,6 +152,7 @@ export function AuthProvider({ children }) {
     registerWithOtp,
     updateOnboardingProfile,
     skipOnboardingProfile,
+    updateUsername,
     logout,
     updateUser,
   };

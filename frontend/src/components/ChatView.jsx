@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import api, { API_BASE_URL } from '../services/api';
@@ -41,8 +41,37 @@ import {
   Volume2,
   VolumeX,
   BrainCircuit,
-  MoreHorizontal
+  MoreHorizontal,
+  Brain,
 } from 'lucide-react';
+
+const STARTER_PROMPTS = [
+  'Summarize key points',
+  'Explain the architecture',
+  'Generate 5 viva questions',
+];
+
+const MARKDOWN_COMPONENTS = {
+  p: ({ children }) => <p className="leading-relaxed mb-2 last:mb-0">{children}</p>,
+  strong: ({ children }) => (
+    <strong className="font-semibold text-[#0F172A] dark:text-white">{children}</strong>
+  ),
+  ul: ({ children }) => <ul className="list-disc pl-5 space-y-1 my-1.5">{children}</ul>,
+  ol: ({ children }) => <ol className="list-decimal pl-5 space-y-1 my-1.5">{children}</ol>,
+  code: ({ inline, children, ...props }) =>
+    inline ? (
+      <code
+        className="px-1.5 py-0.5 mx-0.5 rounded-md bg-slate-200/80 dark:bg-slate-800 text-[#0F172A] dark:text-blue-300 font-mono text-[11px] border border-slate-300/60 dark:border-slate-700/80"
+        {...props}
+      >
+        {children}
+      </code>
+    ) : (
+      <pre className="p-3 rounded-xl bg-slate-900 dark:bg-slate-950 text-slate-100 font-mono text-[11px] overflow-x-auto border border-slate-800 my-2">
+        <code {...props}>{children}</code>
+      </pre>
+    ),
+};
 
 const stripInlineCitations = (text) =>
   (text || '')
@@ -68,12 +97,24 @@ export default function ChatView({ onInspectCitation }) {
       studyMode: 'STANDARD',
     },
   ]);
-  const [input, setInput] = useState('');
+  const [input, setInput] = useState(() => {
+    try {
+      return sessionStorage.getItem('sb_chat_draft') || '';
+    } catch {
+      return '';
+    }
+  });
+  const undoStack = useRef([]);
+  const redoStack = useRef([]);
+  const lastSnapshotAt = useRef(0);
+  const textareaRef = useRef(null);
   const [scope, setScope] = useState('');
   const [studyMode, setStudyMode] = useState('STANDARD');
   const [topK, setTopK] = useState(5);
   const [similarityThreshold, setSimilarityThreshold] = useState(0.40);
   const [showTuning, setShowTuning] = useState(false);
+  const [localAiStatus, setLocalAiStatus] = useState('checking'); // 'checking' | 'online' | 'offline'
+  const [recheckingLocalAi, setRecheckingLocalAi] = useState(false);
   const [ollamaUrl, setOllamaUrl] = useState(() =>
     (localStorage.getItem('sb_ollama_url') || import.meta.env.VITE_OLLAMA_URL || 'http://localhost:11434')
       .trim()
@@ -534,10 +575,121 @@ export default function ChatView({ onInspectCitation }) {
     }
   };
 
+  const checkLocalAiStatus = useCallback(async (isManual = false) => {
+    if (isManual) {
+      setRecheckingLocalAi(true);
+    }
+    try {
+      const res = await api.get('/health', { timeout: 4500 });
+      setLocalAiStatus(res.data?.ollama === 'HEALTHY' ? 'online' : 'offline');
+    } catch {
+      setLocalAiStatus('offline');
+    } finally {
+      if (isManual) {
+        setRecheckingLocalAi(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    checkLocalAiStatus(false);
+    const intervalId = window.setInterval(() => {
+      checkLocalAiStatus(false);
+    }, 30000);
+    return () => window.clearInterval(intervalId);
+  }, [checkLocalAiStatus]);
+
+  const updateDraft = (val) => {
+    setInput(val);
+    try {
+      if (val) {
+        sessionStorage.setItem('sb_chat_draft', val);
+      } else {
+        sessionStorage.removeItem('sb_chat_draft');
+      }
+    } catch {
+      // ignore storage error
+    }
+  };
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
+  }, [input]);
+
+  const handleInputChange = (e) => {
+    const nextValue = e.target.value;
+    const now = Date.now();
+    const prevValue = input;
+    const isWordBoundary =
+      nextValue.endsWith(' ') ||
+      nextValue.endsWith('\n') ||
+      Math.abs(nextValue.length - prevValue.length) > 1 ||
+      nextValue === '';
+
+    if (
+      undoStack.current.length === 0 ||
+      now - lastSnapshotAt.current >= 500 ||
+      isWordBoundary
+    ) {
+      if (undoStack.current[undoStack.current.length - 1] !== prevValue) {
+        undoStack.current.push(prevValue);
+        if (undoStack.current.length > 100) {
+          undoStack.current.shift();
+        }
+      }
+      lastSnapshotAt.current = now;
+    }
+
+    redoStack.current = [];
+    updateDraft(nextValue);
+  };
+
+  const handleInputKeyDown = (e) => {
+    const isMod = e.ctrlKey || e.metaKey;
+    const key = e.key.toLowerCase();
+
+    if (isMod && !e.shiftKey && key === 'z') {
+      e.preventDefault();
+      if (undoStack.current.length > 0) {
+        const previous = undoStack.current.pop();
+        if (redoStack.current[redoStack.current.length - 1] !== input) {
+          redoStack.current.push(input);
+        }
+        updateDraft(previous);
+      }
+      return;
+    }
+
+    if (isMod && (key === 'y' || (e.shiftKey && key === 'z'))) {
+      e.preventDefault();
+      if (redoStack.current.length > 0) {
+        const next = redoStack.current.pop();
+        if (undoStack.current[undoStack.current.length - 1] !== input) {
+          undoStack.current.push(input);
+        }
+        updateDraft(next);
+      }
+      return;
+    }
+
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      handleSend(e);
+    }
+  };
+
   const handleSend = async (e) => {
     e.preventDefault();
     const query = input.trim();
     if (!query || loading) return;
+
+    if (undoStack.current[undoStack.current.length - 1] !== input) {
+      undoStack.current.push(input);
+    }
+    redoStack.current = [];
 
     const userMsg = {
       id: 'user-' + Date.now().toString(),
@@ -547,7 +699,7 @@ export default function ChatView({ onInspectCitation }) {
     };
 
     setMessages((prev) => [...prev, userMsg]);
-    setInput('');
+    updateDraft('');
     await executeStreamQuery(query, studyMode);
   };
 
@@ -888,7 +1040,45 @@ export default function ChatView({ onInspectCitation }) {
             )}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            {/* Live Local AI Status Indicator */}
+            <button
+              type="button"
+              onClick={() => checkLocalAiStatus(true)}
+              disabled={recheckingLocalAi}
+              title={
+                localAiStatus === 'online'
+                  ? 'Local AI (Ollama) is Online — Click to recheck'
+                  : localAiStatus === 'offline'
+                  ? 'Local AI (Ollama) is Offline or unreachable — Click to recheck'
+                  : 'Checking Local AI (Ollama) status...'
+              }
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-medium transition shrink-0 ${
+                localAiStatus === 'online'
+                  ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/15'
+                  : localAiStatus === 'offline'
+                  ? 'bg-amber-500/10 border-amber-500/30 text-amber-700 dark:text-amber-300 hover:bg-amber-500/15'
+                  : 'bg-slate-100 dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              <span
+                className={`w-2 h-2 rounded-full shrink-0 ${
+                  localAiStatus === 'online'
+                    ? 'bg-emerald-500'
+                    : localAiStatus === 'offline'
+                    ? 'bg-amber-500'
+                    : 'bg-slate-400 animate-pulse'
+                }`}
+              />
+              <span>
+                {localAiStatus === 'online'
+                  ? 'Local AI: Online'
+                  : localAiStatus === 'offline'
+                  ? 'Local AI: Offline'
+                  : 'Checking...'}
+              </span>
+            </button>
+
             {/* Offline vs Auto vs Online Segmented Switch */}
             <div className="flex items-center bg-slate-950 border border-slate-800 rounded-lg p-0.5">
               <button
@@ -1346,10 +1536,21 @@ export default function ChatView({ onInspectCitation }) {
           {messages.map((msg, msgIdx) => (
             <div
               key={msg.id}
-              className={`group flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'}`}
+              className={`group flex ${
+                msg.role === 'user' ? 'justify-end' : 'justify-start items-start gap-2.5'
+              }`}
             >
+              {msg.role === 'assistant' && (
+                <div
+                  className="w-7 h-7 rounded-xl bg-blue-500/10 dark:bg-blue-500/15 border border-blue-500/25 flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0 mt-0.5"
+                  title="Offline Second Brain AI"
+                >
+                  <Brain className="w-3.5 h-3.5" />
+                </div>
+              )}
+
               <div
-                className={`max-w-[92%] sm:max-w-[85%] rounded-2xl p-3 sm:p-4 text-xs leading-relaxed space-y-3 ${
+                className={`max-w-[92%] sm:max-w-[78ch] rounded-2xl p-3 sm:p-4 text-xs leading-relaxed space-y-3 ${
                   msg.role === 'user'
                     ? isOnline
                       ? 'bg-violet-600 text-white rounded-tr-none'
@@ -1389,17 +1590,24 @@ export default function ChatView({ onInspectCitation }) {
                 )}
 
                 {msg.role === 'user' ? (
-                  <p className="whitespace-pre-wrap">{msg.text}</p>
+                  <p className="whitespace-pre-wrap leading-relaxed">{msg.text}</p>
                 ) : (
-                  <div className="prose dark:prose-invert prose-xs max-w-none space-y-2 text-[#0F172A] dark:text-slate-200">
+                  <div className="prose dark:prose-invert prose-xs max-w-none space-y-2 text-[#0F172A] dark:text-slate-200 leading-relaxed">
                     {msg.text ? (
-                      <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                      <ReactMarkdown
+                        remarkPlugins={[remarkGfm]}
+                        components={MARKDOWN_COMPONENTS}
+                      >
                         {stripInlineCitations(msg.text)}
                       </ReactMarkdown>
                     ) : msg.isStreaming ? (
                       <div className="flex items-center gap-2 text-[#334155] dark:text-slate-400">
-                        <Sparkles className="w-3.5 h-3.5 text-[#4285F4] animate-spin" />
-                        <span>Thinking / Searching notes...</span>
+                        <span>Searching documents</span>
+                        <span className="inline-flex gap-0.5">
+                          <span className="w-1 h-1 rounded-full bg-blue-500 animate-bounce [animation-delay:-0.2s]" />
+                          <span className="w-1 h-1 rounded-full bg-blue-500 animate-bounce [animation-delay:-0.1s]" />
+                          <span className="w-1 h-1 rounded-full bg-blue-500 animate-bounce" />
+                        </span>
                       </div>
                     ) : null}
                     {msg.isStreaming && msg.text && (
@@ -1414,16 +1622,16 @@ export default function ChatView({ onInspectCitation }) {
                   </div>
                 )}
 
-                {/* Compact Hover Action Icons */}
+                {/* Subtle Action Bar */}
                 {msg.role === 'assistant' && msg.id !== 'welcome' && !msg.isStreaming && (
-                  <div className="pt-1 flex items-center justify-end gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity text-slate-400">
+                  <div className="pt-1 flex items-center justify-end gap-1 opacity-75 group-hover:opacity-100 focus-within:opacity-100 transition-opacity text-slate-500 dark:text-slate-400">
                     <button
                       type="button"
                       onClick={() => handleSpeak(msg)}
-                      className={`p-1 rounded hover:bg-slate-800 transition ${
+                      className={`p-1 rounded hover:bg-slate-200/70 dark:hover:bg-slate-800 transition ${
                         speakingMsgId === msg.id
-                          ? 'text-purple-400 bg-purple-500/10'
-                          : 'text-slate-400 hover:text-slate-200'
+                          ? 'text-purple-600 dark:text-purple-400 bg-purple-500/10'
+                          : 'hover:text-slate-900 dark:hover:text-slate-200'
                       }`}
                       title={speakingMsgId === msg.id ? 'Stop reading aloud' : 'Read answer aloud'}
                     >
@@ -1434,12 +1642,18 @@ export default function ChatView({ onInspectCitation }) {
                       )}
                     </button>
                     <button
+                      type="button"
                       onClick={() => handleCopyAnswer(msg)}
-                      className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-slate-200 transition"
+                      className="inline-flex items-center gap-1 px-1.5 py-1 rounded hover:bg-slate-200/70 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-200 transition"
                       title="Copy answer"
                     >
                       {copiedId === msg.id ? (
-                        <Check className="w-3.5 h-3.5 text-emerald-400" />
+                        <>
+                          <Check className="w-3.5 h-3.5 text-emerald-500" />
+                          <span className="text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+                            Copied!
+                          </span>
+                        </>
                       ) : (
                         <Copy className="w-3.5 h-3.5" />
                       )}
@@ -1477,17 +1691,45 @@ export default function ChatView({ onInspectCitation }) {
             </div>
           ))}
           {loading && !streamingActive && (
-            <div className="flex items-center gap-2.5 p-3.5 bg-[#F8FAFC] dark:bg-slate-900 border border-[#E2E8F0] dark:border-slate-800 rounded-2xl rounded-tl-none w-fit text-xs text-[#334155] dark:text-slate-300 shadow-sm">
-              <Sparkles className="w-4 h-4 text-[#4285F4] animate-spin" />
-              <span>Thinking / Searching notes...</span>
+            <div className="flex items-start gap-2.5">
+              <div className="w-7 h-7 rounded-xl bg-blue-500/10 dark:bg-blue-500/15 border border-blue-500/25 flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0 mt-0.5">
+                <Brain className="w-3.5 h-3.5 animate-pulse" />
+              </div>
+              <div className="flex items-center gap-2 p-3.5 bg-[#F8FAFC] dark:bg-slate-900 border border-[#E2E8F0] dark:border-slate-800 rounded-2xl rounded-tl-none w-fit text-xs text-[#334155] dark:text-slate-300 shadow-sm">
+                <span>Searching documents</span>
+                <span className="inline-flex gap-0.5">
+                  <span className="w-1 h-1 rounded-full bg-blue-500 animate-bounce [animation-delay:-0.2s]" />
+                  <span className="w-1 h-1 rounded-full bg-blue-500 animate-bounce [animation-delay:-0.1s]" />
+                  <span className="w-1 h-1 rounded-full bg-blue-500 animate-bounce" />
+                </span>
+              </div>
             </div>
           )}
           <div ref={messagesEndRef} />
         </div>
 
-        {/* Study Mode Preset Pills (Only on fresh/new chat before conversation starts) */}
+        {/* Starter Prompts + Study Mode Preset Pills (Only on fresh/new chat before conversation starts) */}
         {!messages.some((m) => m.role === 'user') && !streamingActive && !loading && (
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 shrink-0">
+          <div className="space-y-1.5 shrink-0">
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+              <span className="text-[10px] text-slate-500 font-medium uppercase tracking-wider pl-1 shrink-0">
+                Try:
+              </span>
+              {STARTER_PROMPTS.map((prompt) => (
+                <button
+                  key={prompt}
+                  type="button"
+                  onClick={() => {
+                    updateDraft(prompt);
+                    textareaRef.current?.focus();
+                  }}
+                  className="px-2.5 py-1 rounded-full text-[11px] font-medium shrink-0 border border-[#E2E8F0] dark:border-slate-800 bg-[#FFFFFF] dark:bg-slate-900/90 text-[#334155] dark:text-slate-300 hover:border-blue-500/50 hover:text-blue-600 dark:hover:text-blue-400 transition"
+                >
+                  {prompt}
+                </button>
+              ))}
+            </div>
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
             <span className="text-[10px] text-slate-500 font-medium uppercase tracking-wider pl-1 shrink-0">
               Study Mode:
             </span>
@@ -1506,6 +1748,7 @@ export default function ChatView({ onInspectCitation }) {
                 {mode.label}
               </button>
             ))}
+            </div>
           </div>
         )}
 
@@ -1580,10 +1823,12 @@ export default function ChatView({ onInspectCitation }) {
               </button>
             </>
           )}
-          <input
-            type="text"
+          <textarea
+            ref={textareaRef}
+            rows={1}
             value={input}
-            onChange={(e) => setInput(e.target.value)}
+            onChange={handleInputChange}
+            onKeyDown={handleInputKeyDown}
             placeholder={
               aiMode === 'ONLINE'
                 ? `Ask anything in Online ChatGPT mode (${STUDY_MODES.find((m) => m.id === studyMode)?.label})...`
@@ -1594,7 +1839,7 @@ export default function ChatView({ onInspectCitation }) {
                 : `Attach a PDF or ask from your notes (${STUDY_MODES.find((m) => m.id === studyMode)?.label})...`
             }
             disabled={loading}
-            className={`flex-1 min-w-0 bg-[#FFFFFF] dark:bg-slate-900 border rounded-xl px-3 sm:px-4 py-2.5 sm:py-3 text-xs text-[#0F172A] dark:text-white placeholder-[#64748B] dark:placeholder-slate-500 focus:outline-none transition ${
+            className={`flex-1 min-w-0 resize-none overflow-y-auto max-h-[140px] bg-[#FFFFFF] dark:bg-slate-900 border rounded-xl px-3 sm:px-4 py-2.5 sm:py-3 text-xs text-[#0F172A] dark:text-white placeholder-[#64748B] dark:placeholder-slate-500 focus:outline-none transition ${
               isOnline
                 ? 'border-[#E2E8F0] dark:border-violet-500/35 focus:border-violet-500'
                 : 'border-[#E2E8F0] dark:border-emerald-500/30 focus:border-emerald-500'

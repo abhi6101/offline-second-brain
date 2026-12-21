@@ -23,8 +23,12 @@ import {
 } from 'lucide-react';
 
 export default function ProfileModal({ isOpen, onClose }) {
-  const { user, updateUser } = useAuth();
+  const { user, updateUser, updateUsername } = useAuth();
   const [activeSection, setActiveSection] = useState('details'); // 'details' | 'password'
+  const [editingUsername, setEditingUsername] = useState(false);
+  const [usernameDraft, setUsernameDraft] = useState('');
+  const [usernameError, setUsernameError] = useState('');
+  const [savingUsername, setSavingUsername] = useState(false);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [stats, setStats] = useState({
@@ -64,6 +68,8 @@ export default function ProfileModal({ isOpen, onClose }) {
     setNotice(null);
     setActiveSection('details');
     setIsEditingProfile(false);
+    setEditingUsername(false);
+    setUsernameError('');
     setCurrentPassword('');
     setNewPassword('');
     setConfirmPassword('');
@@ -201,6 +207,40 @@ export default function ProfileModal({ isOpen, onClose }) {
     }
   };
 
+  const nextUsernameChangeDate = user?.nextUsernameChangeAt ? new Date(user.nextUsernameChangeAt) : null;
+  const nowMs = Date.now();
+  const isUsernameInCooldown = Boolean(nextUsernameChangeDate && nextUsernameChangeDate.getTime() > nowMs);
+  const cooldownDaysLeft = isUsernameInCooldown
+    ? Math.max(1, Math.ceil((nextUsernameChangeDate.getTime() - nowMs) / (1000 * 60 * 60 * 24)))
+    : 0;
+
+  const handleSaveUsername = async (e) => {
+    e.preventDefault();
+    setUsernameError('');
+    const trimmed = usernameDraft.trim().toLowerCase();
+    if (!/^[a-z0-9._]{3,30}$/.test(trimmed)) {
+      setUsernameError('3-30 chars: letters, numbers, underscores, and dots only.');
+      return;
+    }
+    if (isUsernameInCooldown) {
+      setUsernameError(
+        `You can change your username again on ${nextUsernameChangeDate.toLocaleDateString()} (${cooldownDaysLeft} day${cooldownDaysLeft === 1 ? '' : 's'} left).`
+      );
+      return;
+    }
+
+    setSavingUsername(true);
+    try {
+      await updateUsername(trimmed);
+      setEditingUsername(false);
+      setNotice({ type: 'success', text: 'Username updated.' });
+    } catch (err) {
+      setUsernameError(err?.response?.data?.message || 'Failed to update username.');
+    } finally {
+      setSavingUsername(false);
+    }
+  };
+
   const initials = (user?.displayName || user?.username || 'U')
     .trim()
     .slice(0, 2)
@@ -239,10 +279,80 @@ export default function ProfileModal({ isOpen, onClose }) {
                   </span>
                 )}
               </div>
-              <p className="text-[11px] text-slate-400">
-                @{user?.username}
-                {memberSince ? ` · Joined ${memberSince}` : ''}
-              </p>
+              {!editingUsername ? (
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <p className="text-[11px] text-slate-400">
+                      @{user?.username}
+                      {memberSince ? ` · Joined ${memberSince}` : ''}
+                    </p>
+                    <button
+                      type="button"
+                      disabled={isUsernameInCooldown}
+                      onClick={() => {
+                        setUsernameDraft(user?.username || '');
+                        setUsernameError('');
+                        setEditingUsername(true);
+                      }}
+                      title={
+                        isUsernameInCooldown
+                          ? `You can change your username again on ${nextUsernameChangeDate.toLocaleDateString()} (${cooldownDaysLeft} day${cooldownDaysLeft === 1 ? '' : 's'} left).`
+                          : 'Edit username'
+                      }
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] text-blue-400 hover:bg-blue-500/10 disabled:opacity-45 disabled:cursor-not-allowed transition"
+                    >
+                      <Pencil className="w-2.5 h-2.5" />
+                      <span>Edit</span>
+                    </button>
+                  </div>
+                  {isUsernameInCooldown && (
+                    <p className="text-[10px] text-amber-400/90">
+                      You can change your username again on {nextUsernameChangeDate.toLocaleDateString()} ({cooldownDaysLeft} day{cooldownDaysLeft === 1 ? '' : 's'} left).
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <form onSubmit={handleSaveUsername} className="mt-1 space-y-1">
+                  <div className="flex items-center gap-1.5">
+                    <div className="relative">
+                      <span className="absolute left-2 top-1.5 text-[11px] text-slate-500">@</span>
+                      <input
+                        type="text"
+                        value={usernameDraft}
+                        onChange={(e) => {
+                          setUsernameDraft(e.target.value);
+                          setUsernameError('');
+                        }}
+                        maxLength={30}
+                        disabled={savingUsername}
+                        placeholder="new_username"
+                        className="w-40 bg-slate-950 border border-slate-700 rounded-lg pl-5 pr-2 py-1 text-[11px] text-slate-100 focus:outline-none focus:border-blue-500"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={savingUsername || isUsernameInCooldown}
+                      className="px-2 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[10px] font-semibold disabled:opacity-50 transition"
+                    >
+                      {savingUsername ? 'Saving...' : 'Save'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingUsername}
+                      onClick={() => {
+                        setEditingUsername(false);
+                        setUsernameError('');
+                      }}
+                      className="px-2 py-1 rounded-lg border border-slate-700 text-slate-300 hover:bg-slate-800 text-[10px] transition"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                  {usernameError && (
+                    <p className="text-[10px] text-red-400">{usernameError}</p>
+                  )}
+                </form>
+              )}
             </div>
           </div>
 

@@ -1,6 +1,7 @@
 package com.secondbrain.model;
 
 import jakarta.persistence.*;
+import java.time.Instant;
 import java.time.LocalDateTime;
 
 @Entity
@@ -34,6 +35,9 @@ public class User {
 
     @Column(name = "profile_completed", nullable = false)
     private boolean profileCompleted = false;
+
+    @Column(name = "username_changed_at")
+    private Instant usernameChangedAt;
 
     @Column(length = 120)
     private String institution;
@@ -83,6 +87,9 @@ public class User {
 
     public boolean isProfileCompleted() { return profileCompleted; }
     public void setProfileCompleted(boolean profileCompleted) { this.profileCompleted = profileCompleted; }
+
+    public Instant getUsernameChangedAt() { return usernameChangedAt; }
+    public void setUsernameChangedAt(Instant usernameChangedAt) { this.usernameChangedAt = usernameChangedAt; }
 
     public String getInstitution() { return institution; }
     public void setInstitution(String institution) { this.institution = institution; }

@@ -356,7 +356,9 @@ export default function HistoryDrawer({
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center gap-1.5">
                               <span className="truncate font-normal leading-snug">
-                                {thread.title}
+                                {thread.title && thread.title !== 'New Chat'
+                                  ? thread.title
+                                  : 'Untitled conversation'}
                               </span>
                               {thread.mode === 'ONLINE' ? (
                                 <span

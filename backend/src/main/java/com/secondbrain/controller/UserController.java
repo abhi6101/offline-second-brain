@@ -11,6 +11,8 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -103,6 +105,71 @@ public class UserController {
         return ResponseEntity.ok(Map.of(
                 "user", UserDto.fromUser(user),
                 "message", "Profile setup skipped."
+        ));
+    }
+
+    @PatchMapping("/me/username")
+    public ResponseEntity<?> updateMyUsername(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestBody Map<String, String> payload
+    ) {
+        if (principal == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("message", "Not authenticated"));
+        }
+
+        String rawUsername = payload.get("username");
+        String nextUsername = rawUsername == null ? "" : rawUsername.trim().toLowerCase(Locale.ROOT);
+        if (!nextUsername.matches("^[a-z0-9._]{3,30}$")) {
+            return ResponseEntity.badRequest().body(Map.of(
+                    "message", "Username must be 3-30 characters and contain only letters, numbers, underscores, and dots."
+            ));
+        }
+
+        User user = userRepository.findById(principal.getId())
+                .orElseThrow(() -> new IllegalStateException("Authenticated user not found"));
+
+        if (nextUsername.equalsIgnoreCase(user.getUsername())) {
+            return ResponseEntity.ok(Map.of(
+                    "user", UserDto.fromUser(user),
+                    "message", "Username unchanged."
+            ));
+        }
+
+        Instant now = Instant.now();
+        if (user.getUsernameChangedAt() != null) {
+            Instant nextAllowed = user.getUsernameChangedAt().plus(Duration.ofDays(15));
+            if (now.isBefore(nextAllowed)) {
+                Duration remaining = Duration.between(now, nextAllowed);
+                long remainingDays = Math.max(1L, (long) Math.ceil(remaining.toMinutes() / (60.0 * 24.0)));
+                return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).body(Map.of(
+                        "message", "You can change your username again in " + remainingDays + " day" + (remainingDays == 1 ? "" : "s") + ".",
+                        "nextChangeAllowedAt", nextAllowed.toString(),
+                        "remainingDays", remainingDays
+                ));
+            }
+        }
+
+        if (userRepository.existsByUsername(nextUsername)) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of(
+                    "message", "That username is already taken."
+            ));
+        }
+
+        user.setUsername(nextUsername);
+        user.setUsernameChangedAt(now);
+        try {
+            userRepository.save(user);
+        } catch (DataIntegrityViolationException ex) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of(
+                    "message", "That username is already taken."
+            ));
+        }
+
+        String refreshedToken = jwtUtils.generateToken(user.getId(), user.getUsername(), user.getRole().name());
+        return ResponseEntity.ok(Map.of(
+                "user", UserDto.fromUser(user),
+                "token", refreshedToken,
+                "message", "Username updated."
         ));
     }
 }
