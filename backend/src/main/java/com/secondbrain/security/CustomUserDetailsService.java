@@ -19,13 +19,13 @@ public class CustomUserDetailsService implements UserDetailsService {
 
     @Override
     @Transactional(readOnly = true)
-    public UserDetails loadUserByUsername(String username) throws UsernameNotFoundException {
-        String identifier = username == null ? "" : username.toLowerCase().trim();
-        User user = (identifier.contains("@")
-                ? userRepository.findByEmailIgnoreCase(identifier)
-                : userRepository.findByUsername(identifier))
-                .or(() -> userRepository.findByUsername(identifier))
-                .orElseThrow(() -> new UsernameNotFoundException("User not found with email or username: " + username));
+    public UserDetails loadUserByUsername(String email) throws UsernameNotFoundException {
+        String normalizedEmail = email == null ? "" : email.toLowerCase().trim();
+        if (!normalizedEmail.contains("@")) {
+            throw new UsernameNotFoundException("Please sign in using your email address.");
+        }
+        User user = userRepository.findByEmailIgnoreCase(normalizedEmail)
+                .orElseThrow(() -> new UsernameNotFoundException("User not found with email: " + normalizedEmail));
         return UserPrincipal.create(user);
     }
 }
