@@ -257,7 +257,6 @@ export default function AuthModal({ onBackHome, initialMode = 'login' }) {
     const trimmed = (value || '').trim();
     if (mode === 'login') {
       if (!trimmed) return 'Email is required';
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) return 'Please enter a valid email address';
       return '';
     }
     if (!trimmed) return 'Username is required';
