@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import api, { API_BASE_URL } from '../services/api';
+import { useAuth } from '../context/AuthContext';
 import { getAllLocalDocuments, searchLocalChunks } from '../services/localDocStore';
 import HistoryDrawer from './HistoryDrawer';
 import QuizModal from './QuizModal';
@@ -87,6 +88,9 @@ const STUDY_MODES = [
 ];
 
 export default function ChatView({ onInspectCitation }) {
+  const { user } = useAuth();
+  const userScope = user?.id != null ? String(user.id) : (user?.username || 'anon');
+  const scopedKey = (base) => `${base}_${userScope}`;
   const [messages, setMessages] = useState([
     {
       id: 'welcome',
@@ -135,20 +139,33 @@ export default function ChatView({ onInspectCitation }) {
     );
   }, [isOnline, isAuto]);
   const [showOnlineSettings, setShowOnlineSettings] = useState(false);
-  const [useWebSearch, setUseWebSearch] = useState(() => localStorage.getItem('useWebSearch') !== 'false');
-  const [onlineBaseUrl, setOnlineBaseUrl] = useState(() => localStorage.getItem('onlineBaseUrl') || 'https://generativelanguage.googleapis.com/v1beta/openai');
+  const [useWebSearch, setUseWebSearch] = useState(() => localStorage.getItem(scopedKey('useWebSearch')) !== 'false');
+  const [onlineBaseUrl, setOnlineBaseUrl] = useState(
+    () => localStorage.getItem(scopedKey('onlineBaseUrl')) || 'https://generativelanguage.googleapis.com/v1beta/openai'
+  );
   const [onlineModel, setOnlineModel] = useState(() => {
-    const saved = localStorage.getItem('onlineModel');
+    const saved = localStorage.getItem(scopedKey('onlineModel'));
     if (!saved || saved === 'gemini-2.5-flash') {
-      if (saved === 'gemini-2.5-flash') localStorage.setItem('onlineModel', 'gemini-3.5-flash-lite');
+      if (saved === 'gemini-2.5-flash') localStorage.setItem(scopedKey('onlineModel'), 'gemini-3.5-flash-lite');
       return 'gemini-3.5-flash-lite';
     }
     return saved;
   });
-  const [onlineApiKey, setOnlineApiKey] = useState(() => localStorage.getItem('onlineApiKey') || '');
+  const [onlineApiKey, setOnlineApiKey] = useState(() => localStorage.getItem(scopedKey('onlineApiKey')) || '');
   const [showOnlineApiKey, setShowOnlineApiKey] = useState(false);
-  const [isEditingOnline, setIsEditingOnline] = useState(() => !localStorage.getItem('onlineApiKey'));
+  const [isEditingOnline, setIsEditingOnline] = useState(() => !localStorage.getItem(scopedKey('onlineApiKey')));
   const [onlineSaved, setOnlineSaved] = useState(false);
+
+  useEffect(() => {
+    const nextKey = localStorage.getItem(scopedKey('onlineApiKey')) || '';
+    setOnlineApiKey(nextKey);
+    setOnlineBaseUrl(
+      localStorage.getItem(scopedKey('onlineBaseUrl')) || 'https://generativelanguage.googleapis.com/v1beta/openai'
+    );
+    setOnlineModel(localStorage.getItem(scopedKey('onlineModel')) || 'gemini-3.5-flash-lite');
+    setUseWebSearch(localStorage.getItem(scopedKey('useWebSearch')) !== 'false');
+    setIsEditingOnline(!nextKey);
+  }, [userScope]);
 
   const [documents, setDocuments] = useState([]);
   const [threads, setThreads] = useState([]);
@@ -1379,13 +1396,13 @@ export default function ChatView({ onInspectCitation }) {
                 </div>
 
                 <div className="flex items-center justify-end gap-2 pt-1">
-                  {localStorage.getItem('onlineApiKey') && (
+                  {localStorage.getItem(scopedKey('onlineApiKey')) && (
                     <button
                       type="button"
                       onClick={() => {
-                        setOnlineBaseUrl(localStorage.getItem('onlineBaseUrl') || 'https://generativelanguage.googleapis.com/v1beta/openai');
-                        setOnlineModel(localStorage.getItem('onlineModel') || 'gemini-3.5-flash-lite');
-                        setOnlineApiKey(localStorage.getItem('onlineApiKey') || '');
+                        setOnlineBaseUrl(localStorage.getItem(scopedKey('onlineBaseUrl')) || 'https://generativelanguage.googleapis.com/v1beta/openai');
+                        setOnlineModel(localStorage.getItem(scopedKey('onlineModel')) || 'gemini-3.5-flash-lite');
+                        setOnlineApiKey(localStorage.getItem(scopedKey('onlineApiKey')) || '');
                         setIsEditingOnline(false);
                       }}
                       className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs transition"
@@ -1396,14 +1413,14 @@ export default function ChatView({ onInspectCitation }) {
                   <button
                     type="button"
                     onClick={() => {
-                      localStorage.setItem('onlineBaseUrl', onlineBaseUrl.trim());
-                      localStorage.setItem('onlineModel', onlineModel.trim());
+                      localStorage.setItem(scopedKey('onlineBaseUrl'), onlineBaseUrl.trim());
+                      localStorage.setItem(scopedKey('onlineModel'), onlineModel.trim());
                       if (onlineApiKey.trim()) {
-                        localStorage.setItem('onlineApiKey', onlineApiKey.trim());
+                        localStorage.setItem(scopedKey('onlineApiKey'), onlineApiKey.trim());
                       } else {
-                        localStorage.removeItem('onlineApiKey');
+                        localStorage.removeItem(scopedKey('onlineApiKey'));
                       }
-                      localStorage.setItem('useWebSearch', String(useWebSearch));
+                      localStorage.setItem(scopedKey('useWebSearch'), String(useWebSearch));
                       setOnlineApiKey(onlineApiKey.trim());
                       setIsEditingOnline(false);
                       setOnlineSaved(true);

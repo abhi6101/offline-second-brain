@@ -4,6 +4,17 @@ import { clearLegacyLocalStore } from '../services/localDocStore';
 
 const AuthContext = createContext(null);
 
+const clearUnscopedUserSettings = () => {
+  try {
+    ['onlineApiKey', 'onlineBaseUrl', 'onlineModel', 'useWebSearch', 'aiMode'].forEach((k) =>
+      localStorage.removeItem(k)
+    );
+    sessionStorage.removeItem('sb_chat_draft');
+  } catch {
+    // ignore
+  }
+};
+
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(() => {
     const saved = localStorage.getItem('user');
@@ -46,6 +57,7 @@ export function AuthProvider({ children }) {
     localStorage.setItem('token', jwtToken);
     localStorage.setItem('user', JSON.stringify(userData));
     clearLegacyLocalStore();
+    clearUnscopedUserSettings();
     setToken(jwtToken);
     setUser(userData);
     return userData;
@@ -57,6 +69,7 @@ export function AuthProvider({ children }) {
     localStorage.setItem('token', jwtToken);
     localStorage.setItem('user', JSON.stringify(userData));
     clearLegacyLocalStore();
+    clearUnscopedUserSettings();
     setToken(jwtToken);
     setUser(userData);
     return userData;
@@ -83,6 +96,7 @@ export function AuthProvider({ children }) {
     localStorage.setItem('token', jwtToken);
     localStorage.setItem('user', JSON.stringify(userData));
     clearLegacyLocalStore();
+    clearUnscopedUserSettings();
     setToken(jwtToken);
     setUser(userData);
     return userData;
@@ -129,6 +143,7 @@ export function AuthProvider({ children }) {
     localStorage.removeItem('token');
     localStorage.removeItem('user');
     clearLegacyLocalStore();
+    clearUnscopedUserSettings();
     setToken(null);
     setUser(null);
   };

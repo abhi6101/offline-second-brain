@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import api from '../services/api';
+import { useAuth } from '../context/AuthContext';
 import {
   getAllLocalDocuments,
   saveLocalDocument,
@@ -59,6 +60,8 @@ function isSupportedFile(file) {
 }
 
 export default function DocumentLibrary() {
+  const { user } = useAuth();
+  const userScope = user?.id != null ? String(user.id) : (user?.username || 'anon');
   const [documents, setDocuments] = useState([]);
   const [queue, setQueue] = useState([]); // [{ id, file, status, message, extractionMethod }]
   const [uploading, setUploading] = useState(false);
@@ -79,14 +82,14 @@ export default function DocumentLibrary() {
   const cancelledRef = useRef(false);
 
   const savedOnlineApiKey =
-    typeof window !== 'undefined' ? (localStorage.getItem('onlineApiKey') || '').trim() : '';
+    typeof window !== 'undefined' ? (localStorage.getItem(`onlineApiKey_${userScope}`) || '').trim() : '';
   const savedOnlineModel =
     typeof window !== 'undefined'
-      ? localStorage.getItem('onlineModel') || 'gemini-3.5-flash-lite'
+      ? localStorage.getItem(`onlineModel_${userScope}`) || 'gemini-3.5-flash-lite'
       : 'gemini-3.5-flash-lite';
   const savedOnlineBaseUrl =
     typeof window !== 'undefined'
-      ? localStorage.getItem('onlineBaseUrl') || 'https://generativelanguage.googleapis.com/v1beta/openai'
+      ? localStorage.getItem(`onlineBaseUrl_${userScope}`) || 'https://generativelanguage.googleapis.com/v1beta/openai'
       : '';
 
   useEffect(() => {
