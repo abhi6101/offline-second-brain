@@ -193,7 +193,10 @@ export default function ChatView({ onInspectCitation }) {
   const [listening, setListening] = useState(false);
   const [speakingMsgId, setSpeakingMsgId] = useState(null);
   const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
+  const [showScrollBottom, setShowScrollBottom] = useState(false);
 
+  const messagesContainerRef = useRef(null);
+  const isAtBottomRef = useRef(true);
   const messagesEndRef = useRef(null);
   const searchTimerRef = useRef(null);
   const abortControllerRef = useRef(null);
@@ -313,8 +316,24 @@ export default function ChatView({ onInspectCitation }) {
     window.speechSynthesis.speak(utterance);
   };
 
-  useEffect(() => {
+  const handleMessagesScroll = () => {
+    const el = messagesContainerRef.current;
+    if (!el) return;
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    isAtBottomRef.current = nearBottom;
+    setShowScrollBottom(!nearBottom);
+  };
+
+  const scrollToBottomSmooth = () => {
+    isAtBottomRef.current = true;
+    setShowScrollBottom(false);
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  };
+
+  useEffect(() => {
+    const el = messagesContainerRef.current;
+    if (!el || !isAtBottomRef.current) return;
+    el.scrollTop = el.scrollHeight;
   }, [messages]);
 
   useEffect(() => {
@@ -715,6 +734,8 @@ export default function ChatView({ onInspectCitation }) {
       undoStack.current.push(input);
     }
     redoStack.current = [];
+    isAtBottomRef.current = true;
+    setShowScrollBottom(false);
 
     const userMsg = {
       id: 'user-' + Date.now().toString(),
@@ -1553,7 +1574,9 @@ export default function ChatView({ onInspectCitation }) {
 
         {/* Messages Scroll Area */}
         <div
-          className={`flex-1 overflow-y-auto bg-[#FFFFFF] dark:bg-slate-900/60 border rounded-2xl p-4 space-y-4 transition-colors duration-300 ${
+          ref={messagesContainerRef}
+          onScroll={handleMessagesScroll}
+          className={`relative flex-1 overflow-y-auto bg-[#FFFFFF] dark:bg-slate-900/60 border rounded-2xl p-4 space-y-4 transition-colors duration-300 ${
             isOnline
               ? 'border-[#E2E8F0] dark:border-violet-500/30'
               : 'border-[#E2E8F0] dark:border-emerald-500/25'
@@ -1733,6 +1756,19 @@ export default function ChatView({ onInspectCitation }) {
           )}
           <div ref={messagesEndRef} />
         </div>
+
+        {/* Floating Scroll to Bottom Button */}
+        {showScrollBottom && (
+          <div className="flex justify-center -mt-1 shrink-0">
+            <button
+              type="button"
+              onClick={scrollToBottomSmooth}
+              className="px-3 py-1 rounded-full border border-[#E2E8F0] dark:border-slate-700 bg-[#FFFFFF]/95 dark:bg-slate-900/95 text-[11px] font-medium text-[#0F172A] dark:text-slate-200 shadow-md hover:border-blue-500/50 hover:text-blue-600 dark:hover:text-blue-400 transition"
+            >
+              ↓ Scroll to bottom
+            </button>
+          </div>
+        )}
 
         {/* Starter Prompts + Study Mode Preset Pills (Only on fresh/new chat before conversation starts) */}
         {!messages.some((m) => m.role === 'user') && !streamingActive && !loading && (
