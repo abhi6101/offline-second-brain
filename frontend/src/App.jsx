@@ -9,7 +9,7 @@ import EvalDashboard from './components/EvalDashboard';
 import AdminPanel from './components/AdminPanel';
 import PageInspectorModal from './components/PageInspectorModal';
 import ProfileOnboardingModal from './components/ProfileOnboardingModal';
-import { Loader2 } from 'lucide-react';
+import SplashScreen from './components/SplashScreen';
 
 export default function App() {
   const { isAuthenticated, user, isAdmin, loading } = useAuth();
@@ -63,12 +63,7 @@ export default function App() {
   }
 
   if (loading) {
-    return (
-      <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#090D16] flex flex-col items-center justify-center gap-3 text-[#334155] dark:text-slate-400">
-        <Loader2 className="w-8 h-8 animate-spin text-[#4285F4]" />
-        <span className="text-xs font-mono">Initializing Second Brain...</span>
-      </div>
-    );
+    return <SplashScreen />;
   }
 
   const loginMode = new URLSearchParams(search).get('mode') === 'signup' ? 'signup' : 'login';

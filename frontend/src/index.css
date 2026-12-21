@@ -28,6 +28,22 @@ code, pre, .font-mono {
   transform: translateY(-4px);
 }
 
+@keyframes sb-indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  50% {
+    transform: translateX(120%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+
+.animate-sb-indeterminate {
+  animation: sb-indeterminate 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
 /* Custom scrollbars (Dark Mode default) */
 ::-webkit-scrollbar {
   width: 6px;
