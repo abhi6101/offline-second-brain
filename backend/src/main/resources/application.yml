@@ -70,8 +70,7 @@ app:
   security:
     admin:
       username: ${ADMIN_USERNAME:admin}
-      email: ${ADMIN_EMAIL:hack2hired.official@gmail.com}
-      password: ${ADMIN_PASSWORD:abhiq1w2}
+      password: ${ADMIN_PASSWORD:111222}
   rag:
     similarity-threshold: 0.40
     top-k: 5
