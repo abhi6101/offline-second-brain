@@ -49,7 +49,7 @@ public class AdminController {
         }
     }
 
-    @RequestMapping(value = "/users/{id}/role", method = {RequestMethod.PUT, RequestMethod.PATCH})
+    @PutMapping("/users/{id}/role")
     public ResponseEntity<?> updateUserRole(@PathVariable Long id,
                                             @RequestBody UserRoleUpdateDto dto,
                                             @AuthenticationPrincipal UserPrincipal adminPrincipal) {

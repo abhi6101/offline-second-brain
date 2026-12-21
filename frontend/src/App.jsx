@@ -54,26 +54,8 @@ export default function App() {
       navigate('/app', { replace: true });
     } else if (pathname !== '/' && pathname !== '/login' && !isAuthenticated) {
       navigate('/login', { replace: true });
-    } else if (pathname === '/admin' && isAuthenticated) {
-      if (isAdmin) {
-        setActiveTab('admin');
-      } else {
-        navigate('/app', { replace: true });
-      }
     }
-  }, [loading, pathname, isAuthenticated, isAdmin, navigate]);
-
-  const handleTabChange = useCallback(
-    (tab) => {
-      setActiveTab(tab);
-      if (tab === 'admin') {
-        navigate('/admin');
-      } else if (pathname === '/admin') {
-        navigate('/app');
-      }
-    },
-    [navigate, pathname]
-  );
+  }, [loading, pathname, isAuthenticated, navigate]);
 
   // Public Landing Page at /
   if (pathname === '/') {
@@ -99,7 +81,7 @@ export default function App() {
     <div className="min-h-screen bg-slate-50 dark:bg-[#090D16] text-slate-900 dark:text-slate-100 flex flex-col transition-colors duration-200">
       <Navbar
         activeTab={activeTab}
-        setActiveTab={handleTabChange}
+        setActiveTab={setActiveTab}
         onGoHome={() => navigate('/')}
       />
 

@@ -95,7 +95,7 @@ public class AdminService {
             long userRefused = queryLogRepository.countByUserIdAndRefusedTrue(u.getId());
             double refusalRate = queryCount > 0 ? Math.round((double) userRefused / queryCount * 1000.0) / 10.0 : 0.0;
 
-            AdminUserDto dto = new AdminUserDto(
+            result.add(new AdminUserDto(
                     u.getId(),
                     u.getUsername(),
                     u.getRole(),
@@ -106,11 +106,7 @@ public class AdminService {
                     chunkCount,
                     queryCount,
                     refusalRate
-            );
-            dto.setEmail(u.getEmail());
-            dto.setEmailVerified(u.isEmailVerified());
-            dto.setProfileCompleted(u.isProfileCompleted());
-            result.add(dto);
+            ));
         }
 
         return result;
