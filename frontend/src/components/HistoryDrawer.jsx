@@ -1,4 +1,7 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { useAuth } from '../context/AuthContext';
+import { useTheme } from '../context/ThemeContext';
+import ProfileModal from './ProfileModal';
 import {
   MessageSquare,
   SquarePen,
@@ -14,6 +17,11 @@ import {
   AlertCircle,
   Globe,
   WifiOff,
+  Brain,
+  User,
+  Sun,
+  Moon,
+  LogOut,
 } from 'lucide-react';
 
 function groupThreadsByDate(threads) {
@@ -76,6 +84,9 @@ export default function HistoryDrawer({
   onClear,
   onNewChat,
 }) {
+  const { user, logout } = useAuth();
+  const { theme, toggleTheme } = useTheme();
+  const [profileOpen, setProfileOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [modeFilter, setModeFilter] = useState('ALL');
   const [confirmClear, setConfirmClear] = useState(false);
@@ -193,7 +204,27 @@ export default function HistoryDrawer({
             : '-translate-x-full pointer-events-none lg:pointer-events-auto lg:hidden'
         }`}
       >
-        {/* Top Bar: New Chat + Collapse */}
+        {/* Mobile Sidebar Header (< md): Brand + Close */}
+        <div className="flex md:hidden items-center justify-between gap-2 px-3 pt-3 pb-2 border-b border-slate-800/80 shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="p-1.5 bg-blue-600/10 border border-blue-500/30 rounded-xl text-blue-400 shrink-0">
+              <Brain className="w-4 h-4" />
+            </div>
+            <span className="font-display font-bold text-sm tracking-tight text-white truncate">
+              Second Brain
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-2 rounded-xl text-slate-400 hover:text-slate-100 hover:bg-slate-800 border border-transparent hover:border-slate-700/80 transition shrink-0"
+            title="Close sidebar"
+          >
+            <PanelLeftClose className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Top Bar: New Chat + Collapse (Desktop collapse button) */}
         <div className="p-3 border-b border-slate-800/80 flex items-center gap-2 shrink-0">
           <button
             onClick={() => {
@@ -208,7 +239,7 @@ export default function HistoryDrawer({
 
           <button
             onClick={onClose}
-            className="p-2 rounded-xl text-slate-400 hover:text-slate-100 hover:bg-slate-800 border border-transparent hover:border-slate-700/80 transition"
+            className="hidden md:inline-flex p-2 rounded-xl text-slate-400 hover:text-slate-100 hover:bg-slate-800 border border-transparent hover:border-slate-700/80 transition"
             title="Close sidebar"
           >
             <PanelLeftClose className="w-4 h-4" />
@@ -490,6 +521,43 @@ export default function HistoryDrawer({
             )}
           </div>
         )}
+        {/* Mobile Sidebar Footer (< md): Profile, Theme Toggle, Logout */}
+        {user && (
+          <div className="flex md:hidden items-center justify-between gap-2 p-2.5 border-t border-slate-800/80 bg-slate-950/70 shrink-0">
+            <button
+              type="button"
+              onClick={() => setProfileOpen(true)}
+              className="flex-1 min-w-0 flex items-center gap-2 px-2.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs text-slate-200 transition"
+              title="View & edit profile"
+            >
+              <User className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+              <span className="font-medium truncate">{user.displayName || user.username}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={toggleTheme}
+              className="p-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 transition shrink-0"
+              title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+            >
+              {theme === 'dark' ? (
+                <Sun className="w-4 h-4 text-amber-400" />
+              ) : (
+                <Moon className="w-4 h-4 text-indigo-400" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={logout}
+              className="p-2 rounded-xl bg-slate-900 hover:bg-red-500/15 border border-slate-800 hover:border-red-500/30 text-slate-300 hover:text-red-400 transition shrink-0"
+              title="Logout"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
         {/* Drag-to-resize Handle (Desktop) */}
         <div
           onMouseDown={(e) => {
@@ -506,6 +574,8 @@ export default function HistoryDrawer({
           title="Drag to resize sidebar (double-click to reset)"
         />
       </aside>
+
+      <ProfileModal isOpen={profileOpen} onClose={() => setProfileOpen(false)} />
     </>
   );
 }
