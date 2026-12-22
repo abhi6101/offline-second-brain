@@ -46,6 +46,8 @@ import {
   Brain,
   ExternalLink,
   ChevronDown,
+  Plus,
+  SquarePen,
 } from 'lucide-react';
 
 const ONLINE_PROVIDER_PRESETS = [
@@ -388,6 +390,7 @@ export default function ChatView({ onInspectCitation }) {
   const [listening, setListening] = useState(false);
   const [speakingMsgId, setSpeakingMsgId] = useState(null);
   const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
+  const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
   const [isCompactMobile, setIsCompactMobile] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth < 640 : false
@@ -411,7 +414,7 @@ export default function ChatView({ onInspectCitation }) {
   const [toolsMenuPos, setToolsMenuPos] = useState({ top: 0, left: 12 });
 
   useEffect(() => {
-    if (!toolsMenuOpen && !providerMenuOpen) return;
+    if (!toolsMenuOpen && !providerMenuOpen && !mobileSheetOpen) return;
     const handleOutside = (e) => {
       if (toolsMenuRef.current && !toolsMenuRef.current.contains(e.target)) {
         setToolsMenuOpen(false);
@@ -424,6 +427,7 @@ export default function ChatView({ onInspectCitation }) {
       if (e.key === 'Escape') {
         setToolsMenuOpen(false);
         setProviderMenuOpen(false);
+        setMobileSheetOpen(false);
       }
     };
     document.addEventListener('mousedown', handleOutside);
@@ -432,7 +436,7 @@ export default function ChatView({ onInspectCitation }) {
       document.removeEventListener('mousedown', handleOutside);
       document.removeEventListener('keydown', handleEscape);
     };
-  }, [toolsMenuOpen, providerMenuOpen]);
+  }, [toolsMenuOpen, providerMenuOpen, mobileSheetOpen]);
 
   useEffect(() => {
     fetchDocuments();
@@ -1347,9 +1351,275 @@ export default function ChatView({ onInspectCitation }) {
 
       {/* Main Chat & Study Area */}
       <div className="flex-1 min-w-0 flex flex-col h-full max-w-5xl mx-auto w-full px-2.5 sm:px-4 py-2 sm:py-3 gap-2 sm:gap-3 overflow-hidden">
-        {/* Top Control Bar: Sidebar Toggle, Scope, Tuning, Export */}
+        {/* Mobile Compact Top Bar (< 768px) */}
         <div
-          className={`bg-slate-900 border rounded-xl px-2.5 sm:px-3.5 py-2 flex flex-wrap items-center justify-between text-xs gap-2 shrink-0 transition-colors duration-300 ${
+          className={`flex md:hidden items-center justify-between gap-2 bg-slate-900 border rounded-xl px-2.5 py-1.5 shrink-0 transition-colors duration-300 ${
+            isOnline
+              ? 'border-violet-500/40'
+              : isAuto
+              ? 'border-sky-500/35'
+              : 'border-emerald-500/35'
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() => setHistoryOpen(!historyOpen)}
+            className="h-8 w-8 inline-flex items-center justify-center rounded-lg bg-slate-950/70 hover:bg-slate-800 border border-slate-800 text-slate-200 transition shrink-0"
+            title="Open chats"
+          >
+            <PanelLeft className="w-4 h-4 text-blue-400" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMobileSheetOpen((o) => !o)}
+            className="h-8 flex-1 min-w-0 max-w-[230px] inline-flex items-center justify-center gap-1.5 px-2.5 rounded-lg bg-slate-950/80 hover:bg-slate-800 border border-slate-800 text-xs font-medium text-slate-100 transition"
+          >
+            <span
+              className={`w-2 h-2 rounded-full shrink-0 ${
+                localAiStatus === 'online'
+                  ? 'bg-emerald-500'
+                  : localAiStatus === 'offline'
+                  ? 'bg-amber-500'
+                  : 'bg-slate-400 animate-pulse'
+              }`}
+            />
+            <span className="truncate">
+              {isOnline
+                ? `Online · ${
+                    activeProviderChoice === 'auto' && configuredSlots.length > 1
+                      ? `Auto (${selectedSlot?.provider || 'Cloud'})`
+                      : formatModelLabel(effectiveOnlineModel)
+                  }`
+                : isAuto
+                ? `Auto · ${formatModelLabel(effectiveOnlineModel)}`
+                : 'Offline · qwen2.5:3b'}
+            </span>
+            <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+          </button>
+
+          <button
+            type="button"
+            onClick={handleNewChat}
+            className="h-8 w-8 inline-flex items-center justify-center rounded-lg bg-slate-950/70 hover:bg-slate-800 border border-slate-800 text-slate-200 transition shrink-0"
+            title="New chat"
+          >
+            <SquarePen className="w-4 h-4 text-blue-400" />
+          </button>
+        </div>
+
+        {/* Mobile Mode / Provider / Scope Sheet */}
+        {mobileSheetOpen && (
+          <>
+            <div
+              className="fixed inset-0 bg-black/50 backdrop-blur-[1px] z-40 md:hidden"
+              onClick={() => setMobileSheetOpen(false)}
+            />
+            <div className="fixed inset-x-3 top-[116px] z-50 md:hidden rounded-2xl bg-slate-900 border border-slate-700 shadow-2xl p-3 space-y-3 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => checkLocalAiStatus(true)}
+                  disabled={recheckingLocalAi}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-medium ${
+                    localAiStatus === 'online'
+                      ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                      : localAiStatus === 'offline'
+                      ? 'bg-amber-500/10 border-amber-500/30 text-amber-300'
+                      : 'bg-slate-800 border-slate-700 text-slate-300'
+                  }`}
+                >
+                  <span
+                    className={`w-2 h-2 rounded-full ${
+                      localAiStatus === 'online'
+                        ? 'bg-emerald-500'
+                        : localAiStatus === 'offline'
+                        ? 'bg-amber-500'
+                        : 'bg-slate-400 animate-pulse'
+                    }`}
+                  />
+                  <span>
+                    {localAiStatus === 'online'
+                      ? 'Local AI: Online'
+                      : localAiStatus === 'offline'
+                      ? 'Local AI: Offline'
+                      : 'Checking Local AI...'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMobileSheetOpen(false)}
+                  className="p-1 text-slate-400 hover:text-white rounded-lg"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-3 gap-1 bg-slate-950 border border-slate-800 rounded-xl p-1">
+                {[
+                  { id: 'OFFLINE', label: 'Offline', icon: WifiOff },
+                  { id: 'AUTO', label: 'Auto', icon: Sparkles },
+                  { id: 'ONLINE', label: 'Online', icon: Globe },
+                ].map((m) => {
+                  const Icon = m.icon;
+                  const active = aiMode === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => {
+                        setAiMode(m.id);
+                        localStorage.setItem('aiMode', m.id);
+                        if (m.id === 'OFFLINE') setShowOnlineSettings(false);
+                      }}
+                      className={`py-1.5 rounded-lg text-[11px] font-medium flex items-center justify-center gap-1 transition ${
+                        active
+                          ? m.id === 'OFFLINE'
+                            ? 'bg-emerald-600/25 text-emerald-300 border border-emerald-500/40'
+                            : m.id === 'AUTO'
+                            ? 'bg-blue-600 text-white'
+                            : 'bg-indigo-600/30 text-indigo-200 border border-indigo-500/40'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      <Icon className="w-3 h-3" />
+                      <span>{m.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {aiMode !== 'OFFLINE' && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
+                      Cloud Provider
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileSheetOpen(false);
+                        setShowOnlineSettings((s) => !s);
+                      }}
+                      className="text-[11px] text-indigo-300 hover:text-indigo-200 underline"
+                    >
+                      Online Setup
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveProviderChoice('auto');
+                        localStorage.setItem(scopedKey('onlineActiveChoice'), 'auto');
+                      }}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] border transition ${
+                        activeProviderChoice === 'auto'
+                          ? 'bg-indigo-600/25 border-indigo-400/50 text-indigo-200 font-medium'
+                          : 'bg-slate-950 border-slate-800 text-slate-300'
+                      }`}
+                    >
+                      Auto Fallback
+                    </button>
+                    {providerSlots
+                      .filter((s) => (s.apiKey || '').trim())
+                      .map((slot) => (
+                        <button
+                          key={slot.id}
+                          type="button"
+                          onClick={() => {
+                            setActiveProviderChoice(slot.id);
+                            localStorage.setItem(scopedKey('onlineActiveChoice'), slot.id);
+                            setOnlineBaseUrl(slot.baseUrl);
+                            setOnlineModel(slot.model);
+                            setOnlineApiKey(slot.apiKey);
+                            localStorage.setItem(scopedKey('onlineBaseUrl'), slot.baseUrl);
+                            localStorage.setItem(scopedKey('onlineModel'), slot.model);
+                            localStorage.setItem(scopedKey('onlineApiKey'), slot.apiKey);
+                          }}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] border transition ${
+                            activeProviderChoice === slot.id
+                              ? 'bg-indigo-600/25 border-indigo-400/50 text-indigo-200 font-medium'
+                              : 'bg-slate-950 border-slate-800 text-slate-300'
+                          }`}
+                        >
+                          {slot.provider}
+                        </button>
+                      ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-1">
+                <span className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
+                  Document Scope
+                </span>
+                <select
+                  value={aiMode === 'ONLINE' ? onlineDocScope : scope}
+                  onChange={(e) =>
+                    aiMode === 'ONLINE'
+                      ? setOnlineDocScope(e.target.value)
+                      : setScope(e.target.value)
+                  }
+                  className="w-full h-9 bg-slate-950 border border-slate-800 rounded-lg px-2.5 text-xs text-slate-200 outline-none focus:border-blue-500"
+                >
+                  {aiMode === 'ONLINE' && (
+                    <option value="__NONE__">None — Web / General only</option>
+                  )}
+                  <option value="">All Notes (Server + Local)</option>
+                  {documents.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      [{d.storageSide === 'LOCAL' ? 'Local' : 'Server'}] {d.fileName}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex items-center gap-1.5 pt-1 border-t border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileSheetOpen(false);
+                    setQuizOpen(true);
+                  }}
+                  className="flex-1 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-slate-200 text-[11px] flex items-center justify-center gap-1"
+                >
+                  <BrainCircuit className="w-3.5 h-3.5 text-purple-400" />
+                  <span>Quiz</span>
+                </button>
+                {aiMode !== 'ONLINE' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileSheetOpen(false);
+                      setShowTuning((t) => !t);
+                    }}
+                    className="flex-1 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-slate-200 text-[11px] flex items-center justify-center gap-1"
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Tuning</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={messages.length <= 1}
+                  onClick={() => {
+                    setMobileSheetOpen(false);
+                    handleExportMarkdown();
+                  }}
+                  className="flex-1 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-slate-200 text-[11px] flex items-center justify-center gap-1 disabled:opacity-40"
+                >
+                  <Download className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Export</span>
+                </button>
+              </div>
+            </div>
+          </>
+        )}
+
+        {/* Top Control Bar (Desktop md+): Sidebar Toggle, Scope, Tuning, Export */}
+        <div
+          className={`hidden md:flex bg-slate-900 border rounded-xl px-2.5 sm:px-3.5 py-2 flex-wrap items-center justify-between text-xs gap-2 shrink-0 transition-colors duration-300 ${
             isOnline
               ? 'border-violet-500/40 shadow-sm shadow-violet-500/10'
               : isAuto
@@ -2093,7 +2363,63 @@ export default function ChatView({ onInspectCitation }) {
               : 'border-emerald-200 dark:border-emerald-500/25'
           }`}
         >
-          {messages.map((msg, msgIdx) => (
+          {messages.map((msg, msgIdx) =>
+            msg.id === 'welcome' && messages.length === 1 ? (
+              <React.Fragment key={msg.id}>
+                {/* Minimal Centered Mobile Welcome (< 768px) */}
+                <div className="md:hidden min-h-[220px] flex flex-col items-center justify-center text-center px-3 py-6 space-y-3">
+                  <div
+                    className={`w-11 h-11 rounded-2xl border flex items-center justify-center ${
+                      isOnline
+                        ? 'bg-violet-500/15 border-violet-500/30 text-violet-400'
+                        : isAuto
+                        ? 'bg-sky-500/15 border-sky-500/30 text-sky-400'
+                        : 'bg-emerald-500/15 border-emerald-500/30 text-emerald-400'
+                    }`}
+                  >
+                    <Brain className="w-5 h-5" />
+                  </div>
+                  <div className="space-y-1 max-w-xs">
+                    <h3 className="text-sm font-semibold text-[#0F172A] dark:text-white">
+                      {isOnline
+                        ? `Online · ${formatModelLabel(effectiveOnlineModel)}`
+                        : isAuto
+                        ? 'Hybrid Auto Mode'
+                        : 'Offline Second Brain'}
+                    </h3>
+                    <p className="text-xs text-[#475569] dark:text-slate-400 leading-relaxed">
+                      {isOnline
+                        ? 'Ask anything, search the live web, or tap + to attach a PDF, doc, or image.'
+                        : isAuto
+                        ? 'Searches your local PDF notes first, then falls back to cloud AI when needed.'
+                        : 'Answers strictly grounded in your uploaded PDF notes via local Ollama (qwen2.5:3b).'}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Desktop Welcome Card (md+) */}
+                <div className="hidden md:flex group justify-start items-start gap-2.5">
+                  <div
+                    className={`w-7 h-7 rounded-xl border flex items-center justify-center shrink-0 mt-0.5 ${
+                      isOnline
+                        ? 'bg-violet-500/10 dark:bg-violet-500/15 border-violet-500/30 text-violet-600 dark:text-violet-400'
+                        : isAuto
+                        ? 'bg-sky-500/10 dark:bg-amber-500/15 border-sky-500/30 dark:border-amber-500/30 text-sky-600 dark:text-amber-400'
+                        : 'bg-emerald-500/10 dark:bg-emerald-500/15 border-emerald-500/30 text-emerald-600 dark:text-emerald-400'
+                    }`}
+                  >
+                    <Brain className="w-3.5 h-3.5" />
+                  </div>
+                  <div className="max-w-[78ch] rounded-2xl p-4 text-xs leading-relaxed space-y-3 bg-[#F8FAFC] dark:bg-slate-900 border border-[#E2E8F0] dark:border-slate-800 text-[#0F172A] dark:text-slate-200 rounded-tl-none shadow-sm dark:shadow-md">
+                    <div className="prose dark:prose-invert prose-xs max-w-none space-y-2 text-[#0F172A] dark:text-slate-200 leading-relaxed">
+                      <ReactMarkdown remarkPlugins={[remarkGfm]} components={MARKDOWN_COMPONENTS}>
+                        {stripInlineCitations(msg.text)}
+                      </ReactMarkdown>
+                    </div>
+                  </div>
+                </div>
+              </React.Fragment>
+            ) : (
             <div
               key={msg.id}
               className={`group flex ${
@@ -2264,7 +2590,8 @@ export default function ChatView({ onInspectCitation }) {
                 )}
               </div>
             </div>
-          ))}
+            )
+          )}
           {loading && !streamingActive && (
             <div className="flex items-start gap-2.5">
               <div
@@ -2450,7 +2777,10 @@ export default function ChatView({ onInspectCitation }) {
             {uploadingPdf ? (
               <Loader2 className="w-4 h-4 animate-spin text-blue-400" />
             ) : (
-              <Paperclip className="w-4 h-4" />
+              <>
+                <Plus className="w-4 h-4 md:hidden" />
+                <Paperclip className="w-4 h-4 hidden md:block" />
+              </>
             )}
           </button>
           <textarea
