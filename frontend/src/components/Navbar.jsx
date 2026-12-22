@@ -12,17 +12,149 @@ import {
   MessageSquare,
   FileText,
   BarChart3,
+  PanelLeft,
+  PanelLeftClose,
 } from 'lucide-react';
 
 export default function Navbar({ activeTab, setActiveTab, onGoHome }) {
   const { user, isAdmin, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const [profileOpen, setProfileOpen] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+
+  const mobilePageTitle =
+    activeTab === 'docs'
+      ? 'Documents'
+      : activeTab === 'eval'
+      ? 'Eval & Metrics'
+      : activeTab === 'admin'
+      ? 'Admin Panel'
+      : 'Study Q&A';
 
   return (
     <>
-      <header className={`bg-slate-900 border-b border-slate-800 px-3 sm:px-4 lg:px-6 ${activeTab === 'qa' ? 'py-1.5 md:py-2.5' : 'py-2.5'} flex flex-wrap items-center justify-between gap-2 sm:gap-3 sticky top-0 z-40`}>
-      <div className={`${activeTab === 'qa' ? 'hidden md:flex' : 'flex'} items-center gap-2 sm:gap-3 min-w-0`}>
+      {/* Mobile Single-Row Top Bar (only on non-Q&A tabs; Q&A has its own single-row bar) */}
+      {activeTab !== 'qa' && (
+        <header className="flex md:hidden items-center justify-between gap-2 bg-slate-900 border-b border-slate-800 px-3 py-2 sticky top-0 z-40">
+          <button
+            type="button"
+            onClick={() => setMobileNavOpen(true)}
+            className="h-8 w-8 inline-flex items-center justify-center rounded-lg bg-slate-950/70 hover:bg-slate-800 border border-slate-800 text-slate-200 transition shrink-0"
+            title="Open navigation"
+          >
+            <PanelLeft className="w-4 h-4 text-blue-400" />
+          </button>
+          <span className="text-sm font-semibold text-white truncate">{mobilePageTitle}</span>
+          <div className="w-8 shrink-0" />
+        </header>
+      )}
+
+      {/* Mobile Slide-over Nav Drawer for non-Q&A views */}
+      {activeTab !== 'qa' && mobileNavOpen && (
+        <>
+          <div
+            className="fixed inset-0 bg-black/60 backdrop-blur-sm z-40 md:hidden"
+            onClick={() => setMobileNavOpen(false)}
+          />
+          <aside className="fixed inset-y-0 left-0 z-50 w-72 max-w-[85vw] flex flex-col bg-slate-950/95 border-r border-slate-800/90 backdrop-blur-md md:hidden">
+            <div className="flex items-center justify-between gap-2 px-3 pt-3 pb-2 border-b border-slate-800/80 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileNavOpen(false);
+                  onGoHome();
+                }}
+                className="flex items-center gap-2 min-w-0"
+              >
+                <div className="p-1.5 bg-blue-600/10 border border-blue-500/30 rounded-xl text-blue-400 shrink-0">
+                  <Brain className="w-4 h-4" />
+                </div>
+                <span className="font-display font-bold text-sm tracking-tight text-white truncate">
+                  Second Brain
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileNavOpen(false)}
+                className="p-2 rounded-xl text-slate-400 hover:text-slate-100 hover:bg-slate-800 transition shrink-0"
+                title="Close sidebar"
+              >
+                <PanelLeftClose className="w-4 h-4" />
+              </button>
+            </div>
+
+            <nav className="p-3 space-y-1 flex-1 overflow-y-auto">
+              {[
+                { id: 'qa', label: 'Study Q&A', icon: MessageSquare },
+                { id: 'docs', label: 'Documents', icon: FileText },
+                { id: 'eval', label: 'Eval & Metrics', icon: BarChart3 },
+                ...(isAdmin ? [{ id: 'admin', label: 'Admin Panel', icon: ShieldCheck }] : []),
+              ].map((item) => {
+                const Icon = item.icon;
+                const active = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveTab(item.id);
+                      setMobileNavOpen(false);
+                    }}
+                    className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium transition ${
+                      active
+                        ? 'bg-blue-600 text-white shadow-sm shadow-blue-600/20'
+                        : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4 shrink-0" />
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </nav>
+
+            {user && (
+              <div className="flex items-center justify-between gap-2 p-2.5 border-t border-slate-800/80 bg-slate-950/70 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileNavOpen(false);
+                    setProfileOpen(true);
+                  }}
+                  className="flex-1 min-w-0 flex items-center gap-2 px-2.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs text-slate-200 transition"
+                >
+                  <User className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                  <span className="font-medium truncate">{user.displayName || user.username}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={toggleTheme}
+                  className="p-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 transition shrink-0"
+                  title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+                >
+                  {theme === 'dark' ? (
+                    <Sun className="w-4 h-4 text-amber-400" />
+                  ) : (
+                    <Moon className="w-4 h-4 text-indigo-400" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={logout}
+                  className="p-2 rounded-xl bg-slate-900 hover:bg-red-500/15 border border-slate-800 hover:border-red-500/30 text-slate-300 hover:text-red-400 transition shrink-0"
+                  title="Logout"
+                >
+                  <LogOut className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+          </aside>
+        </>
+      )}
+
+      {/* Desktop Navbar (md+) */}
+      <header className="hidden md:flex bg-slate-900 border-b border-slate-800 px-3 sm:px-4 lg:px-6 py-2.5 flex-wrap items-center justify-between gap-2 sm:gap-3 sticky top-0 z-40">
+      <div className="flex items-center gap-2 sm:gap-3 min-w-0">
         <button
           type="button"
           onClick={onGoHome}
@@ -46,7 +178,7 @@ export default function Navbar({ activeTab, setActiveTab, onGoHome }) {
       </div>
 
       {/* Primary Navigation Tabs */}
-      <nav className="order-3 lg:order-2 w-full lg:w-auto flex items-center justify-center gap-1 p-1 bg-slate-950/70 border border-slate-800 rounded-xl overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <nav className="hidden md:flex order-3 lg:order-2 w-full lg:w-auto items-center justify-center gap-1 p-1 bg-slate-950/70 border border-slate-800 rounded-xl overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         <button
           onClick={() => setActiveTab('qa')}
           className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap transition ${

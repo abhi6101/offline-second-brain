@@ -22,6 +22,9 @@ import {
   Sun,
   Moon,
   LogOut,
+  FileText,
+  BarChart3,
+  ShieldCheck,
 } from 'lucide-react';
 
 function groupThreadsByDate(threads) {
@@ -83,8 +86,10 @@ export default function HistoryDrawer({
   onDelete,
   onClear,
   onNewChat,
+  activeTab = 'qa',
+  setActiveTab,
 }) {
-  const { user, logout } = useAuth();
+  const { user, isAdmin, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const [profileOpen, setProfileOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
@@ -245,6 +250,39 @@ export default function HistoryDrawer({
             <PanelLeftClose className="w-4 h-4" />
           </button>
         </div>
+
+        {/* Mobile View Navigation (< md) */}
+        {setActiveTab && (
+          <nav className="md:hidden px-3 pt-2.5 pb-1 space-y-1 border-b border-slate-800/80 shrink-0">
+            {[
+              { id: 'qa', label: 'Study Q&A', icon: MessageSquare },
+              { id: 'docs', label: 'Documents', icon: FileText },
+              { id: 'eval', label: 'Eval & Metrics', icon: BarChart3 },
+              ...(isAdmin ? [{ id: 'admin', label: 'Admin Panel', icon: ShieldCheck }] : []),
+            ].map((item) => {
+              const Icon = item.icon;
+              const active = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setActiveTab(item.id);
+                    onClose();
+                  }}
+                  className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium transition ${
+                    active
+                      ? 'bg-blue-600 text-white shadow-sm shadow-blue-600/20'
+                      : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
+                  }`}
+                >
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+        )}
 
         {/* Search Chats */}
         <div className="px-3 pt-3 pb-2 shrink-0">

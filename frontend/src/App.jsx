@@ -82,7 +82,13 @@ export default function App() {
 
       {/* Main Tab Content */}
       <main className="flex-1 min-w-0">
-        {activeTab === 'qa' && <ChatView onInspectCitation={setInspectedCitation} />}
+        {activeTab === 'qa' && (
+          <ChatView
+            onInspectCitation={setInspectedCitation}
+            activeTab={activeTab}
+            setActiveTab={setActiveTab}
+          />
+        )}
         {activeTab === 'docs' && <DocumentLibrary />}
         {activeTab === 'eval' && <EvalDashboard />}
         {activeTab === 'admin' && isAdmin && <AdminPanel />}

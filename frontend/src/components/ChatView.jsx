@@ -166,7 +166,7 @@ const STUDY_MODES = [
   { id: 'DEFINITIONS', label: 'Key Definitions', desc: 'Glossary terms & equations' },
 ];
 
-export default function ChatView({ onInspectCitation }) {
+export default function ChatView({ onInspectCitation, activeTab = 'qa', setActiveTab }) {
   const { user } = useAuth();
   const userScope = user?.id != null ? String(user.id) : (user?.username || 'anon');
   const scopedKey = (base) => `${base}_${userScope}`;
@@ -1331,7 +1331,7 @@ export default function ChatView({ onInspectCitation }) {
   return (
     <div
       data-ai-mode={normalizedAiMode}
-      className="relative flex w-full min-w-0 flex-1 h-[calc(100dvh-54px)] md:h-[calc(100dvh-108px)] lg:h-[calc(100dvh-64px)] overflow-x-clip overflow-y-hidden bg-[#F8FAFC] dark:bg-[#090D16] transition-colors duration-200"
+      className="relative flex w-full min-w-0 flex-1 h-[100dvh] md:h-[calc(100dvh-108px)] lg:h-[calc(100dvh-64px)] overflow-x-clip overflow-y-hidden bg-[#F8FAFC] dark:bg-[#090D16] transition-colors duration-200"
     >
       {/* Collapsible ChatGPT-Style History Sidebar */}
       <HistoryDrawer
@@ -1349,6 +1349,8 @@ export default function ChatView({ onInspectCitation }) {
         onDelete={handleDeleteThread}
         onClear={handleClearThreads}
         onNewChat={handleNewChat}
+        activeTab={activeTab}
+        setActiveTab={setActiveTab}
       />
 
       {/* Main Chat & Study Area */}
@@ -1417,7 +1419,7 @@ export default function ChatView({ onInspectCitation }) {
               className="fixed inset-0 bg-black/50 backdrop-blur-[1px] z-40 md:hidden"
               onClick={() => setMobileSheetOpen(false)}
             />
-            <div className="fixed inset-x-3 top-[102px] z-50 md:hidden rounded-2xl bg-slate-900 border border-slate-700 shadow-2xl p-3 space-y-3 text-xs">
+            <div className="fixed inset-x-3 top-[54px] z-50 md:hidden rounded-2xl bg-slate-900 border border-slate-700 shadow-2xl p-3 space-y-3 text-xs">
               <div className="flex items-center justify-between gap-2">
                 <button
                   type="button"
