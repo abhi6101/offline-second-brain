@@ -113,6 +113,26 @@ public class OnlineAiService {
         return "Custom AI";
     }
 
+    public boolean isVisionCapable(String baseUrl, String model) {
+        String u = baseUrl != null ? baseUrl.toLowerCase(Locale.ROOT) : "";
+        String m = model != null ? model.toLowerCase(Locale.ROOT) : "";
+        if (u.contains("generativelanguage.googleapis.com")) return true;
+        if (u.contains("openrouter.ai")) return true;
+        if (u.contains("api.openai.com")) {
+            return !m.contains("gpt-3.5") && !m.contains("o1-mini");
+        }
+        if (u.contains("api.groq.com")) {
+            return m.contains("vision") || m.contains("llama-4");
+        }
+        if (u.contains("api.together.xyz")) {
+            return m.contains("vision") || m.contains("vl");
+        }
+        if (u.contains("api.deepseek.com")) {
+            return false;
+        }
+        return m.contains("vision") || m.contains("vl") || m.contains("gpt-4o") || m.contains("gemini") || m.contains("claude-3");
+    }
+
     /**
      * Fetches lightweight live web context from DuckDuckGo Instant Answer & Wikipedia APIs (no API key required).
      */
@@ -222,6 +242,8 @@ public class OnlineAiService {
 
         String firstFailedReason = null;
         OnlineApiException lastRecoverable = null;
+        List<QueryRequest.AttachedImageDto> attachedImages = request != null ? request.getAttachedImages() : null;
+        boolean hasImages = attachedImages != null && !attachedImages.isEmpty();
 
         for (int i = 0; i < candidates.size(); i++) {
             QueryRequest.OnlineProviderConfig slot = candidates.get(i);
@@ -240,6 +262,22 @@ public class OnlineAiService {
                 model = "gemini-3.5-flash-lite";
             }
 
+            if (hasImages && !isVisionCapable(baseUrl, model)) {
+                OnlineApiException visionErr = new OnlineApiException(
+                        422,
+                        providerName,
+                        providerName + " (" + model + ") is text-only and does not support image attachments. Switch to Gemini, OpenAI, or OpenRouter to analyze images."
+                );
+                if (autoFallback && i < candidates.size() - 1) {
+                    if (firstFailedReason == null) {
+                        firstFailedReason = providerName + " is text-only";
+                    }
+                    lastRecoverable = visionErr;
+                    continue;
+                }
+                throw visionErr;
+            }
+
             AtomicInteger emittedCount = new AtomicInteger(0);
             try {
                 String answer = streamOpenAiCompatible(
@@ -249,6 +287,7 @@ public class OnlineAiService {
                         model,
                         apiKey,
                         providerName,
+                        attachedImages,
                         tok -> {
                             emittedCount.incrementAndGet();
                             onToken.accept(tok);
@@ -288,12 +327,13 @@ public class OnlineAiService {
     public String streamOpenAiCompatible(String systemPrompt, String userPrompt,
                                          String overrideBaseUrl, String overrideModel, String overrideApiKey,
                                          Consumer<String> onToken) throws Exception {
-        return streamOpenAiCompatible(systemPrompt, userPrompt, overrideBaseUrl, overrideModel, overrideApiKey, null, onToken);
+        return streamOpenAiCompatible(systemPrompt, userPrompt, overrideBaseUrl, overrideModel, overrideApiKey, null, null, onToken);
     }
 
     public String streamOpenAiCompatible(String systemPrompt, String userPrompt,
                                          String overrideBaseUrl, String overrideModel, String overrideApiKey,
                                          String providerLabel,
+                                         List<QueryRequest.AttachedImageDto> attachedImages,
                                          Consumer<String> onToken) throws Exception {
         String apiKey = (overrideApiKey != null && !overrideApiKey.isBlank()) ? overrideApiKey.trim() : defaultApiKey.trim();
         String baseUrl = (overrideBaseUrl != null && !overrideBaseUrl.isBlank()) ? overrideBaseUrl.trim() : defaultBaseUrl.trim();
@@ -309,13 +349,28 @@ public class OnlineAiService {
         }
         String endpoint = baseUrl.endsWith("/chat/completions") ? baseUrl : baseUrl + "/chat/completions";
 
+        Object userMessageContent = userPrompt;
+        if (attachedImages != null && !attachedImages.isEmpty()) {
+            List<Map<String, Object>> parts = new ArrayList<>();
+            parts.add(Map.of("type", "text", "text", userPrompt));
+            for (QueryRequest.AttachedImageDto img : attachedImages) {
+                if (img != null && img.getDataUrl() != null && !img.getDataUrl().isBlank()) {
+                    parts.add(Map.of(
+                            "type", "image_url",
+                            "image_url", Map.of("url", img.getDataUrl().trim())
+                    ));
+                }
+            }
+            userMessageContent = parts;
+        }
+
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("model", model);
         body.put("stream", true);
         body.put("temperature", 0.5);
         body.put("messages", List.of(
                 Map.of("role", "system", "content", systemPrompt),
-                Map.of("role", "user", "content", userPrompt)
+                Map.of("role", "user", "content", userMessageContent)
         ));
 
         HttpRequest req = HttpRequest.newBuilder()

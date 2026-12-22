@@ -17,14 +17,24 @@ import com.secondbrain.repository.QueryLogRepository;
 import com.secondbrain.retrieval.RetrievalService;
 import com.secondbrain.security.UserPrincipal;
 import jakarta.validation.Valid;
+import org.apache.pdfbox.Loader;
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.text.PDFTextStripper;
+import org.apache.poi.hwpf.HWPFDocument;
+import org.apache.poi.hwpf.extractor.WordExtractor;
+import org.apache.poi.xwpf.extractor.XWPFWordExtractor;
+import org.apache.poi.xwpf.usermodel.XWPFDocument;
 import org.springframework.ai.document.Document;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.*;
 
@@ -182,23 +192,25 @@ public class QueryController {
         ChatThread thread = resolveOrCreateThread(userId, request);
         List<QueryLog> recentTurns = getRecentTurns(userId, thread.getId());
         boolean isOnline = "ONLINE".equalsIgnoreCase(request.getMode());
+        boolean skipSavedDocRetrieval = isOnline && (request.getDocFilter() == null || "__NONE__".equals(request.getDocFilter()));
+        String effectiveDocFilter = skipSavedDocRetrieval ? null : request.getDocFilter();
 
         List<Document> chunks = new ArrayList<>();
         double retrievalMs = 0.0;
-        boolean isLocalOnlyFilter = request.getDocFilter() != null && request.getDocFilter().startsWith("local-");
-        if (!isOnline && !isLocalOnlyFilter && ollamaStatusService.isOllamaReachable()) {
+        boolean isLocalOnlyFilter = effectiveDocFilter != null && effectiveDocFilter.startsWith("local-");
+        if (!skipSavedDocRetrieval && !isLocalOnlyFilter && ollamaStatusService.isOllamaReachable()) {
             String searchQuery = buildContextualSearchQuery(request.getQuery(), recentTurns);
             long t0 = System.currentTimeMillis();
             chunks.addAll(retrievalService.retrieveRelevantChunks(
                     userId,
                     searchQuery,
-                    request.getDocFilter(),
+                    effectiveDocFilter,
                     request.getTopK(),
                     request.getSimilarityThreshold()));
             long t1 = System.currentTimeMillis();
             retrievalMs = (double) (t1 - t0);
         }
-        if (!isOnline) {
+        if (!skipSavedDocRetrieval) {
             mergeLocalChunks(chunks, request.getLocalContextChunks(), request.getTopK());
         }
 
@@ -206,7 +218,7 @@ public class QueryController {
                 userId,
                 thread.getId(),
                 request.getQuery(),
-                isOnline ? null : request.getDocFilter(),
+                effectiveDocFilter,
                 chunks,
                 recentTurns,
                 retrievalMs,
@@ -225,24 +237,25 @@ public class QueryController {
         ChatThread thread = resolveOrCreateThread(userId, request);
         List<QueryLog> recentTurns = getRecentTurns(userId, thread.getId());
         boolean isOnline = "ONLINE".equalsIgnoreCase(request.getMode());
+        boolean skipSavedDocRetrieval = isOnline && (request.getDocFilter() == null || "__NONE__".equals(request.getDocFilter()));
+        String effectiveDocFilter = skipSavedDocRetrieval ? null : request.getDocFilter();
 
-        // Online mode is completely independent from Offline PDFs & local Ollama embeddings
         List<Document> chunks = new ArrayList<>();
         double retrievalMs = 0.0;
-        boolean isLocalOnlyFilter = request.getDocFilter() != null && request.getDocFilter().startsWith("local-");
-        if (!isOnline && !isLocalOnlyFilter && ollamaStatusService.isOllamaReachable()) {
+        boolean isLocalOnlyFilter = effectiveDocFilter != null && effectiveDocFilter.startsWith("local-");
+        if (!skipSavedDocRetrieval && !isLocalOnlyFilter && ollamaStatusService.isOllamaReachable()) {
             String searchQuery = buildContextualSearchQuery(request.getQuery(), recentTurns);
             long t0 = System.currentTimeMillis();
             chunks.addAll(retrievalService.retrieveRelevantChunks(
                     userId,
                     searchQuery,
-                    request.getDocFilter(),
+                    effectiveDocFilter,
                     request.getTopK(),
                     request.getSimilarityThreshold()));
             long t1 = System.currentTimeMillis();
             retrievalMs = (double) (t1 - t0);
         }
-        if (!isOnline) {
+        if (!skipSavedDocRetrieval) {
             mergeLocalChunks(chunks, request.getLocalContextChunks(), request.getTopK());
         }
 
@@ -251,12 +264,61 @@ public class QueryController {
                 thread.getId(),
                 thread.getTitle(),
                 request.getQuery(),
-                isOnline ? null : request.getDocFilter(),
+                effectiveDocFilter,
                 chunks,
                 recentTurns,
                 retrievalMs,
                 request.getStudyMode(),
                 request);
+    }
+
+    @PostMapping(value = "/query/extract-attachment", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<?> extractAttachmentText(@RequestParam("file") MultipartFile file) {
+        if (file == null || file.isEmpty()) {
+            return ResponseEntity.badRequest().body(Map.of("message", "Attached file is empty."));
+        }
+        String fileName = file.getOriginalFilename() != null ? file.getOriginalFilename() : "attachment";
+        String lower = fileName.toLowerCase(Locale.ROOT);
+        try {
+            byte[] bytes = file.getBytes();
+            String extracted;
+            if (lower.endsWith(".pdf")) {
+                try (PDDocument pdf = Loader.loadPDF(bytes)) {
+                    PDFTextStripper stripper = new PDFTextStripper();
+                    extracted = stripper.getText(pdf);
+                }
+            } else if (lower.endsWith(".docx")) {
+                try (XWPFDocument docx = new XWPFDocument(new ByteArrayInputStream(bytes));
+                     XWPFWordExtractor extractor = new XWPFWordExtractor(docx)) {
+                    extracted = extractor.getText();
+                }
+            } else if (lower.endsWith(".doc")) {
+                try (HWPFDocument doc = new HWPFDocument(new ByteArrayInputStream(bytes));
+                     WordExtractor extractor = new WordExtractor(doc)) {
+                    extracted = extractor.getText();
+                }
+            } else if (lower.endsWith(".txt") || lower.endsWith(".md") || lower.endsWith(".csv")) {
+                extracted = new String(bytes, StandardCharsets.UTF_8);
+            } else {
+                return ResponseEntity.badRequest().body(Map.of(
+                        "message", "Unsupported file type. Attach PDF, DOC, DOCX, TXT, or an image."
+                ));
+            }
+
+            String cleaned = extracted != null ? extracted.replaceAll("\\s+\\n", "\n").trim() : "";
+            if (cleaned.length() > 24000) {
+                cleaned = cleaned.substring(0, 24000) + "\n...[truncated for prompt size]";
+            }
+            return ResponseEntity.ok(Map.of(
+                    "fileName", fileName,
+                    "text", cleaned,
+                    "charCount", cleaned.length()
+            ));
+        } catch (Exception e) {
+            return ResponseEntity.badRequest().body(Map.of(
+                    "message", "Could not read '" + fileName + "': " + e.getMessage()
+            ));
+        }
     }
 
     @PostMapping("/feedback")

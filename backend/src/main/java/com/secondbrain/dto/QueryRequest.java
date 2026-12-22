@@ -31,7 +31,34 @@ public class QueryRequest {
 
     private List<OnlineProviderConfig> onlineProviders;
 
+    private List<AttachedTextDto> attachedTexts;
+
+    private List<AttachedImageDto> attachedImages;
+
     private List<LocalChunkDto> localContextChunks;
+
+    public static class AttachedTextDto {
+        private String fileName;
+        private String text;
+
+        public String getFileName() { return fileName; }
+        public void setFileName(String fileName) { this.fileName = fileName; }
+        public String getText() { return text; }
+        public void setText(String text) { this.text = text; }
+    }
+
+    public static class AttachedImageDto {
+        private String fileName;
+        private String mimeType;
+        private String dataUrl;
+
+        public String getFileName() { return fileName; }
+        public void setFileName(String fileName) { this.fileName = fileName; }
+        public String getMimeType() { return mimeType; }
+        public void setMimeType(String mimeType) { this.mimeType = mimeType; }
+        public String getDataUrl() { return dataUrl; }
+        public void setDataUrl(String dataUrl) { this.dataUrl = dataUrl; }
+    }
 
     public static class OnlineProviderConfig {
         private String id;
@@ -128,6 +155,12 @@ public class QueryRequest {
 
     public List<OnlineProviderConfig> getOnlineProviders() { return onlineProviders; }
     public void setOnlineProviders(List<OnlineProviderConfig> onlineProviders) { this.onlineProviders = onlineProviders; }
+
+    public List<AttachedTextDto> getAttachedTexts() { return attachedTexts; }
+    public void setAttachedTexts(List<AttachedTextDto> attachedTexts) { this.attachedTexts = attachedTexts; }
+
+    public List<AttachedImageDto> getAttachedImages() { return attachedImages; }
+    public void setAttachedImages(List<AttachedImageDto> attachedImages) { this.attachedImages = attachedImages; }
 
     public List<LocalChunkDto> getLocalContextChunks() { return localContextChunks; }
     public void setLocalContextChunks(List<LocalChunkDto> localContextChunks) { this.localContextChunks = localContextChunks; }

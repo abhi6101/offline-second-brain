@@ -161,7 +161,7 @@ public class GroundedGenerationService {
         return new PreparedPrompt(fullPrompt, citations, topScore, effectiveMode);
     }
 
-    private PreparedPrompt prepareOnlinePrompt(String query, List<Document> chunks, List<QueryLog> recentTurns, String studyMode, String webContext) {
+    private PreparedPrompt prepareOnlinePrompt(String query, List<Document> chunks, List<QueryLog> recentTurns, String studyMode, String webContext, List<QueryRequest.AttachedTextDto> attachedTexts) {
         PreparedPrompt base = preparePrompt(query, chunks != null ? chunks : Collections.emptyList(), recentTurns, studyMode);
 
         StringBuilder historyBuilder = new StringBuilder();
@@ -186,6 +186,17 @@ public class GroundedGenerationService {
             }
         }
 
+        StringBuilder attachedBuilder = new StringBuilder();
+        if (attachedTexts != null && !attachedTexts.isEmpty()) {
+            attachedBuilder.append("ATTACHED FILES CONTEXT:\n");
+            for (QueryRequest.AttachedTextDto file : attachedTexts) {
+                if (file != null && file.getText() != null && !file.getText().isBlank()) {
+                    attachedBuilder.append(String.format("--- [Attached File: %s] ---\n%s\n\n",
+                            file.getFileName() != null ? file.getFileName() : "attachment", file.getText()));
+                }
+            }
+        }
+
         String webSection = (webContext != null && !webContext.isBlank())
                 ? "LIVE WEB SEARCH CONTEXT:\n" + webContext + "\n\n"
                 : "";
@@ -197,8 +208,8 @@ public class GroundedGenerationService {
             default -> "FORMAT: Clear, well-structured Markdown response.";
         };
 
-        String userPrompt = String.format("%s\n\n%s%s%sUSER QUESTION:\n%s",
-                modeInstruction, historyBuilder.toString(), notesBuilder.toString(), webSection, query);
+        String userPrompt = String.format("%s\n\n%s%s%s%sUSER QUESTION:\n%s",
+                modeInstruction, historyBuilder.toString(), notesBuilder.toString(), attachedBuilder.toString(), webSection, query);
 
         return new PreparedPrompt(ONLINE_SYSTEM_PROMPT + "\n\n" + userPrompt, base.citations(), base.topScore(), base.effectiveMode());
     }
@@ -291,7 +302,7 @@ public class GroundedGenerationService {
                                         QueryRequest request, boolean autoFallbackUsed, String offlineNote, List<CitationDto> offlineCitations) {
         boolean useWeb = request == null || request.getUseWebSearch() == null || Boolean.TRUE.equals(request.getUseWebSearch());
         String webContext = useWeb ? onlineAiService.fetchWebContext(query) : "";
-        PreparedPrompt onlinePrepared = prepareOnlinePrompt(query, chunks, recentTurns, effectiveMode, webContext);
+        PreparedPrompt onlinePrepared = prepareOnlinePrompt(query, chunks, recentTurns, effectiveMode, webContext, request != null ? request.getAttachedTexts() : null);
         boolean hasKey = onlineAiService.hasAnyApiKey(request);
 
         long tStart = System.currentTimeMillis();
@@ -316,7 +327,7 @@ public class GroundedGenerationService {
                 answer = chatModel.call(new Prompt(onlinePrepared.fullPrompt())).getResult().getOutput().getText().trim();
             }
         } catch (OnlineAiService.OnlineApiException ex) {
-            if (!ex.isAuthError() && ollamaStatusService.isOllamaReachable()) {
+            if (!ex.isAuthError() && ex.getStatusCode() != 422 && ollamaStatusService.isOllamaReachable()) {
                 logger.warn("All online providers failed ({}); falling back to local Ollama.", ex.getMessage());
                 answer = chatModel.call(new Prompt(onlinePrepared.fullPrompt())).getResult().getOutput().getText().trim();
                 usedProvider = "Local Ollama";
@@ -497,7 +508,7 @@ public class GroundedGenerationService {
                                     List<CitationDto> offlineCitations) {
         boolean useWeb = request == null || request.getUseWebSearch() == null || Boolean.TRUE.equals(request.getUseWebSearch());
         String webContext = useWeb ? onlineAiService.fetchWebContext(query) : "";
-        PreparedPrompt onlinePrepared = prepareOnlinePrompt(query, chunks, recentTurns, studyMode, webContext);
+        PreparedPrompt onlinePrepared = prepareOnlinePrompt(query, chunks, recentTurns, studyMode, webContext, request != null ? request.getAttachedTexts() : null);
         boolean hasKey = onlineAiService.hasAnyApiKey(request);
         List<CitationDto> mergedCitations = (offlineCitations != null && !offlineCitations.isEmpty())
                 ? offlineCitations
@@ -569,7 +580,7 @@ public class GroundedGenerationService {
                     sendSseEvent(emitter, "done", donePayload);
                     emitter.complete();
                 } catch (OnlineAiService.OnlineApiException ex) {
-                    if (!ex.isAuthError() && ollamaStatusService.isOllamaReachable()) {
+                    if (!ex.isAuthError() && ex.getStatusCode() != 422 && ollamaStatusService.isOllamaReachable()) {
                         logger.warn("Online providers failed ({}); falling back to local Ollama.", ex.getMessage());
                         streamWithOllama(
                                 emitter, queryId, userId, threadId, threadTitle, docFilter, query,

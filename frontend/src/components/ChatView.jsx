@@ -274,7 +274,7 @@ export default function ChatView({ onInspectCitation }) {
             : 'free cloud fallback — add your own API key in **Online Setup** for higher limits'
         })${
           useWebSearch ? ' with **live web search** enabled' : ''
-        }.\n\n*Note: Online mode answers general questions directly without local PDF RAG grounding. Switch to **Offline** or **Auto** to query your uploaded notes.*`;
+        }.\n\n*Tip: Select a saved note or attach a PDF, doc, or image below to research across your files and the live web. Attached content is sent to the active cloud provider.*`;
       }
       if (modeValue === 'AUTO') {
         return `### Welcome to Hybrid Auto Mode ✨\n\nQuestions check your **local PDF study notes** first via Ollama (\`qwen2.5:3b\`) with source citations, and automatically fall back to **${modelLabel}**${
@@ -319,6 +319,8 @@ export default function ChatView({ onInspectCitation }) {
   const lastSnapshotAt = useRef(0);
   const textareaRef = useRef(null);
   const [scope, setScope] = useState('');
+  const [onlineDocScope, setOnlineDocScope] = useState('__NONE__');
+  const [onlineAttachments, setOnlineAttachments] = useState([]);
   const [studyMode, setStudyMode] = useState('STANDARD');
   const [topK, setTopK] = useState(5);
   const [similarityThreshold, setSimilarityThreshold] = useState(0.40);
@@ -605,10 +607,23 @@ export default function ChatView({ onInspectCitation }) {
 
     let streamedMsgId = null;
 
+    const currentAttachments = [...onlineAttachments];
     try {
+      const effectiveDocFilter = aiMode === 'ONLINE' ? onlineDocScope : (scope || null);
       let localContextChunks = [];
-      if (aiMode !== 'ONLINE' && (!scope || scope.startsWith('local-'))) {
-        localContextChunks = await searchLocalChunks(query, scope, Number(topK));
+      if (effectiveDocFilter !== '__NONE__' && (!effectiveDocFilter || effectiveDocFilter.startsWith('local-'))) {
+        localContextChunks = await searchLocalChunks(query, effectiveDocFilter, Number(topK));
+      }
+
+      const attachedTexts = currentAttachments
+        .filter((a) => a.kind === 'text')
+        .map((a) => ({ fileName: a.fileName, text: a.text }));
+      const attachedImages = currentAttachments
+        .filter((a) => a.kind === 'image')
+        .map((a) => ({ fileName: a.fileName, mimeType: a.mimeType, dataUrl: a.dataUrl }));
+
+      if (aiMode === 'ONLINE' && currentAttachments.length > 0) {
+        setOnlineAttachments([]);
       }
 
       const token = localStorage.getItem('token');
@@ -622,7 +637,7 @@ export default function ChatView({ onInspectCitation }) {
         body: JSON.stringify({
           query,
           threadId: activeThreadId || null,
-          docFilter: scope || null,
+          docFilter: effectiveDocFilter,
           studyMode: modeToUse,
           topK: Number(topK),
           similarityThreshold: Number(similarityThreshold),
@@ -638,6 +653,8 @@ export default function ChatView({ onInspectCitation }) {
           onlineApiKey: effectiveOnlineApiKey || null,
           onlineBaseUrl: effectiveOnlineBaseUrl || null,
           onlineModel: effectiveOnlineModel || null,
+          attachedTexts,
+          attachedImages,
           localContextChunks,
         }),
       });
@@ -933,8 +950,10 @@ export default function ChatView({ onInspectCitation }) {
 
   const handleSend = async (e) => {
     e.preventDefault();
-    const query = input.trim();
-    if (!query || loading) return;
+    const rawQuery = input.trim();
+    const hasOnlineAttachments = aiMode === 'ONLINE' && onlineAttachments.length > 0;
+    if ((!rawQuery && !hasOnlineAttachments) || loading) return;
+    const query = rawQuery || 'Please analyze the attached file(s).';
 
     if (undoStack.current[undoStack.current.length - 1] !== input) {
       undoStack.current.push(input);
@@ -943,10 +962,14 @@ export default function ChatView({ onInspectCitation }) {
     isAtBottomRef.current = true;
     setShowScrollBottom(false);
 
+    const attachmentLabel = hasOnlineAttachments
+      ? `\n\n[Attached: ${onlineAttachments.map((a) => a.fileName).join(', ')}]`
+      : '';
+
     const userMsg = {
       id: 'user-' + Date.now().toString(),
       role: 'user',
-      text: query,
+      text: query + attachmentLabel,
       studyMode,
     };
 
@@ -1052,6 +1075,64 @@ export default function ChatView({ onInspectCitation }) {
         });
         setTimeout(() => setUploadNotice(null), 5000);
       }
+    } finally {
+      setUploadingPdf(false);
+      if (pdfInputRef.current) {
+        pdfInputRef.current.value = '';
+      }
+    }
+  };
+
+  const handleOnlineAttachments = async (fileList) => {
+    const files = Array.from(fileList || []);
+    if (files.length === 0) return;
+
+    setUploadingPdf(true);
+    try {
+      for (const file of files) {
+        const lower = (file.name || '').toLowerCase();
+        const isImage = file.type.startsWith('image/') || /\.(png|jpe?g|webp)$/i.test(lower);
+
+        if (isImage) {
+          const dataUrl = await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result);
+            reader.onerror = () => reject(new Error(`Failed to read ${file.name}`));
+            reader.readAsDataURL(file);
+          });
+          setOnlineAttachments((prev) => [
+            ...prev,
+            {
+              id: `${file.name}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              kind: 'image',
+              fileName: file.name,
+              mimeType: file.type || 'image/png',
+              dataUrl,
+            },
+          ]);
+        } else {
+          const formData = new FormData();
+          formData.append('file', file);
+          const res = await api.post('/query/extract-attachment', formData, {
+            headers: { 'Content-Type': 'multipart/form-data' },
+          });
+          setOnlineAttachments((prev) => [
+            ...prev,
+            {
+              id: `${file.name}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              kind: 'text',
+              fileName: res.data.fileName || file.name,
+              text: res.data.text || '',
+            },
+          ]);
+        }
+      }
+    } catch (err) {
+      setUploadNotice({
+        type: 'error',
+        text: err.response?.data?.message || err.message || 'Failed to read attached file.',
+      });
+      setTimeout(() => setUploadNotice(null), 5000);
     } finally {
       setUploadingPdf(false);
       if (pdfInputRef.current) {
@@ -1288,88 +1369,105 @@ export default function ChatView({ onInspectCitation }) {
                 </select>
               </>
             ) : (
-              <div className="relative" ref={providerMenuRef}>
-                <button
-                  type="button"
-                  onClick={() => setProviderMenuOpen((o) => !o)}
-                  className="h-8 inline-flex items-center gap-1.5 text-[11px] font-medium text-indigo-300 px-2.5 bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/25 rounded-lg whitespace-nowrap shrink-0 transition"
-                  title={
-                    activeProviderChoice === 'auto' && configuredSlots.length > 0
-                      ? `Auto Fallback (${configuredSlots.map((s) => s.provider).join(' → ')}) — Click to switch`
-                      : `Online mode (${effectiveOnlineModel || 'Cloud AI'}) — Click to switch provider`
-                  }
+              <div className="flex items-center gap-1.5 flex-1 min-w-0">
+                <div className="relative" ref={providerMenuRef}>
+                  <button
+                    type="button"
+                    onClick={() => setProviderMenuOpen((o) => !o)}
+                    className="h-8 inline-flex items-center gap-1.5 text-[11px] font-medium text-indigo-300 px-2.5 bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/25 rounded-lg whitespace-nowrap shrink-0 transition"
+                    title={
+                      activeProviderChoice === 'auto' && configuredSlots.length > 0
+                        ? `Auto Fallback (${configuredSlots.map((s) => s.provider).join(' → ')}) — Click to switch`
+                        : `Online mode (${effectiveOnlineModel || 'Cloud AI'}) — Click to switch provider`
+                    }
+                  >
+                    <Globe className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                    <span>
+                      {activeProviderChoice === 'auto' && configuredSlots.length > 1
+                        ? `Auto (${selectedSlot?.provider || 'Cloud'})`
+                        : formatModelLabel(effectiveOnlineModel)}
+                    </span>
+                    <ChevronDown className="w-3 h-3 text-indigo-400 shrink-0" />
+                  </button>
+
+                  {providerMenuOpen && (
+                    <div className="absolute left-0 mt-1.5 w-64 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xl py-1 z-50">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveProviderChoice('auto');
+                          localStorage.setItem(scopedKey('onlineActiveChoice'), 'auto');
+                          setProviderMenuOpen(false);
+                        }}
+                        className={`w-full px-3 py-2 text-left text-xs flex items-center justify-between gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 transition ${
+                          activeProviderChoice === 'auto'
+                            ? 'text-indigo-600 dark:text-indigo-300 font-semibold bg-indigo-500/10'
+                            : 'text-slate-700 dark:text-slate-200'
+                        }`}
+                      >
+                        <span>Auto Fallback (Priority 1 → 3)</span>
+                        {activeProviderChoice === 'auto' && <Check className="w-3.5 h-3.5 shrink-0" />}
+                      </button>
+
+                      <div className="my-1 border-t border-slate-200 dark:border-slate-800" />
+
+                      {providerSlots.map((slot, idx) => {
+                        const hasSlotKey = Boolean((slot.apiKey || '').trim());
+                        const isSelected = activeProviderChoice === slot.id;
+                        return (
+                          <button
+                            key={slot.id}
+                            type="button"
+                            disabled={!hasSlotKey}
+                            onClick={() => {
+                              setActiveProviderChoice(slot.id);
+                              localStorage.setItem(scopedKey('onlineActiveChoice'), slot.id);
+                              setOnlineBaseUrl(slot.baseUrl);
+                              setOnlineModel(slot.model);
+                              setOnlineApiKey(slot.apiKey);
+                              localStorage.setItem(scopedKey('onlineBaseUrl'), slot.baseUrl);
+                              localStorage.setItem(scopedKey('onlineModel'), slot.model);
+                              localStorage.setItem(scopedKey('onlineApiKey'), slot.apiKey);
+                              setProviderMenuOpen(false);
+                            }}
+                            className={`w-full px-3 py-2 text-left text-xs flex items-center justify-between gap-2 transition ${
+                              !hasSlotKey
+                                ? 'opacity-40 cursor-not-allowed text-slate-400'
+                                : isSelected
+                                ? 'text-indigo-600 dark:text-indigo-300 font-semibold bg-indigo-500/10 hover:bg-indigo-500/15'
+                                : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="truncate">
+                                {idx + 1}. {slot.provider}
+                              </div>
+                              <div className="text-[10px] font-mono text-slate-400 truncate">
+                                {hasSlotKey ? slot.model : 'No key configured'}
+                              </div>
+                            </div>
+                            {isSelected && <Check className="w-3.5 h-3.5 shrink-0" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                <select
+                  value={onlineDocScope}
+                  onChange={(e) => setOnlineDocScope(e.target.value)}
+                  className="h-8 bg-slate-950 border border-slate-800 rounded-lg px-2 text-[11px] text-slate-200 outline-none focus:border-violet-500 max-w-[200px] min-w-0 truncate"
+                  title="Optional saved note context for Online mode"
                 >
-                  <Globe className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
-                  <span>
-                    {activeProviderChoice === 'auto' && configuredSlots.length > 1
-                      ? `Auto (${selectedSlot?.provider || 'Cloud'})`
-                      : formatModelLabel(effectiveOnlineModel)}
-                  </span>
-                  <ChevronDown className="w-3 h-3 text-indigo-400 shrink-0" />
-                </button>
-
-                {providerMenuOpen && (
-                  <div className="absolute left-0 mt-1.5 w-64 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xl py-1 z-50">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveProviderChoice('auto');
-                        localStorage.setItem(scopedKey('onlineActiveChoice'), 'auto');
-                        setProviderMenuOpen(false);
-                      }}
-                      className={`w-full px-3 py-2 text-left text-xs flex items-center justify-between gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 transition ${
-                        activeProviderChoice === 'auto'
-                          ? 'text-indigo-600 dark:text-indigo-300 font-semibold bg-indigo-500/10'
-                          : 'text-slate-700 dark:text-slate-200'
-                      }`}
-                    >
-                      <span>Auto Fallback (Priority 1 → 3)</span>
-                      {activeProviderChoice === 'auto' && <Check className="w-3.5 h-3.5 shrink-0" />}
-                    </button>
-
-                    <div className="my-1 border-t border-slate-200 dark:border-slate-800" />
-
-                    {providerSlots.map((slot, idx) => {
-                      const hasSlotKey = Boolean((slot.apiKey || '').trim());
-                      const isSelected = activeProviderChoice === slot.id;
-                      return (
-                        <button
-                          key={slot.id}
-                          type="button"
-                          disabled={!hasSlotKey}
-                          onClick={() => {
-                            setActiveProviderChoice(slot.id);
-                            localStorage.setItem(scopedKey('onlineActiveChoice'), slot.id);
-                            setOnlineBaseUrl(slot.baseUrl);
-                            setOnlineModel(slot.model);
-                            setOnlineApiKey(slot.apiKey);
-                            localStorage.setItem(scopedKey('onlineBaseUrl'), slot.baseUrl);
-                            localStorage.setItem(scopedKey('onlineModel'), slot.model);
-                            localStorage.setItem(scopedKey('onlineApiKey'), slot.apiKey);
-                            setProviderMenuOpen(false);
-                          }}
-                          className={`w-full px-3 py-2 text-left text-xs flex items-center justify-between gap-2 transition ${
-                            !hasSlotKey
-                              ? 'opacity-40 cursor-not-allowed text-slate-400'
-                              : isSelected
-                              ? 'text-indigo-600 dark:text-indigo-300 font-semibold bg-indigo-500/10 hover:bg-indigo-500/15'
-                              : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
-                          }`}
-                        >
-                          <div className="min-w-0">
-                            <div className="truncate">
-                              {idx + 1}. {slot.provider}
-                            </div>
-                            <div className="text-[10px] font-mono text-slate-400 truncate">
-                              {hasSlotKey ? slot.model : 'No key configured'}
-                            </div>
-                          </div>
-                          {isSelected && <Check className="w-3.5 h-3.5 shrink-0" />}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
+                  <option value="__NONE__">None — Web / General only</option>
+                  <option value="">All Notes (Server + Local)</option>
+                  {documents.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      [{d.storageSide === 'LOCAL' ? 'Local' : 'Server'}] {d.fileName}
+                    </option>
+                  ))}
+                </select>
               </div>
             )}
           </div>
@@ -2253,35 +2351,69 @@ export default function ChatView({ onInspectCitation }) {
           </div>
         )}
 
+        {/* Attached File Chips (Online Mode) */}
+        {aiMode === 'ONLINE' && onlineAttachments.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 px-1 shrink-0">
+            {onlineAttachments.map((att) => (
+              <span
+                key={att.id}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-violet-500/10 border border-violet-500/30 text-[11px] text-violet-700 dark:text-violet-200 max-w-[220px]"
+              >
+                <FileText className="w-3 h-3 text-violet-500 shrink-0" />
+                <span className="truncate">{att.fileName}</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setOnlineAttachments((prev) => prev.filter((item) => item.id !== att.id))
+                  }
+                  className="text-slate-400 hover:text-red-400 shrink-0"
+                  title="Remove attachment"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+
         {/* Input Bar */}
         <form onSubmit={handleSend} className="flex gap-2 shrink-0 items-center">
-          {aiMode !== 'ONLINE' && (
-            <>
-              <input
-                ref={pdfInputRef}
-                type="file"
-                accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/*"
-                className="hidden"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) handleChatPdfUpload(file);
-                }}
-              />
-              <button
-                type="button"
-                disabled={loading || uploadingPdf}
-                onClick={() => pdfInputRef.current?.click()}
-                className="p-3 bg-slate-900 hover:bg-slate-800 border border-slate-800 hover:border-blue-500/50 text-slate-300 hover:text-blue-400 disabled:opacity-50 rounded-xl transition shrink-0"
-                title="Upload PDF or handwritten note image (PNG/JPG)"
-              >
-                {uploadingPdf ? (
-                  <Loader2 className="w-4 h-4 animate-spin text-blue-400" />
-                ) : (
-                  <Paperclip className="w-4 h-4" />
-                )}
-              </button>
-            </>
-          )}
+          <input
+            ref={pdfInputRef}
+            type="file"
+            multiple={aiMode === 'ONLINE'}
+            accept={
+              aiMode === 'ONLINE'
+                ? '.pdf,.doc,.docx,.txt,.png,.jpg,.jpeg,.webp,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,image/*'
+                : '.pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/*'
+            }
+            className="hidden"
+            onChange={(e) => {
+              if (aiMode === 'ONLINE') {
+                handleOnlineAttachments(e.target.files);
+              } else {
+                const file = e.target.files?.[0];
+                if (file) handleChatPdfUpload(file);
+              }
+            }}
+          />
+          <button
+            type="button"
+            disabled={loading || uploadingPdf}
+            onClick={() => pdfInputRef.current?.click()}
+            className="p-3 bg-slate-900 hover:bg-slate-800 border border-slate-800 hover:border-blue-500/50 text-slate-300 hover:text-blue-400 disabled:opacity-50 rounded-xl transition shrink-0"
+            title={
+              aiMode === 'ONLINE'
+                ? 'Attach PDF, DOC/DOCX, TXT, or Image'
+                : 'Upload PDF or handwritten note image (PNG/JPG)'
+            }
+          >
+            {uploadingPdf ? (
+              <Loader2 className="w-4 h-4 animate-spin text-blue-400" />
+            ) : (
+              <Paperclip className="w-4 h-4" />
+            )}
+          </button>
           <textarea
             ref={textareaRef}
             rows={1}
@@ -2290,7 +2422,7 @@ export default function ChatView({ onInspectCitation }) {
             onKeyDown={handleInputKeyDown}
             placeholder={
               aiMode === 'ONLINE'
-                ? `Ask anything in Online ChatGPT mode (${STUDY_MODES.find((m) => m.id === studyMode)?.label})...`
+                ? 'Ask anything or attach a PDF, doc, or image...'
                 : aiMode === 'AUTO'
                 ? `Auto mode: searches offline notes first, then Online AI if needed (${STUDY_MODES.find((m) => m.id === studyMode)?.label})...`
                 : scope
