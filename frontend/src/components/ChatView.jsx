@@ -407,6 +407,8 @@ export default function ChatView({ onInspectCitation }) {
   const pdfInputRef = useRef(null);
   const recognitionRef = useRef(null);
   const toolsMenuRef = useRef(null);
+  const toolsButtonRef = useRef(null);
+  const [toolsMenuPos, setToolsMenuPos] = useState({ top: 0, left: 12 });
 
   useEffect(() => {
     if (!toolsMenuOpen && !providerMenuOpen) return;
@@ -418,8 +420,18 @@ export default function ChatView({ onInspectCitation }) {
         setProviderMenuOpen(false);
       }
     };
+    const handleEscape = (e) => {
+      if (e.key === 'Escape') {
+        setToolsMenuOpen(false);
+        setProviderMenuOpen(false);
+      }
+    };
     document.addEventListener('mousedown', handleOutside);
-    return () => document.removeEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEscape);
+    };
   }, [toolsMenuOpen, providerMenuOpen]);
 
   useEffect(() => {
@@ -1313,7 +1325,7 @@ export default function ChatView({ onInspectCitation }) {
   return (
     <div
       data-ai-mode={normalizedAiMode}
-      className="relative flex w-full min-w-0 flex-1 h-[calc(100dvh-108px)] lg:h-[calc(100dvh-64px)] overflow-hidden bg-[#F8FAFC] dark:bg-[#090D16] transition-colors duration-200"
+      className="relative flex w-full min-w-0 flex-1 h-[calc(100dvh-108px)] lg:h-[calc(100dvh-64px)] overflow-x-clip overflow-y-hidden bg-[#F8FAFC] dark:bg-[#090D16] transition-colors duration-200"
     >
       {/* Collapsible ChatGPT-Style History Sidebar */}
       <HistoryDrawer
@@ -1595,8 +1607,20 @@ export default function ChatView({ onInspectCitation }) {
             {/* Compact Tools Menu (Quiz Me, RAG Tuning, Export .md) */}
             <div className="relative" ref={toolsMenuRef}>
               <button
+                ref={toolsButtonRef}
                 type="button"
-                onClick={() => setToolsMenuOpen((o) => !o)}
+                onClick={() => {
+                  if (!toolsMenuOpen && toolsButtonRef.current) {
+                    const rect = toolsButtonRef.current.getBoundingClientRect();
+                    const menuWidth = Math.min(192, window.innerWidth - 24);
+                    const clampedLeft = Math.max(
+                      12,
+                      Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 12)
+                    );
+                    setToolsMenuPos({ top: rect.bottom + 6, left: clampedLeft });
+                  }
+                  setToolsMenuOpen((o) => !o);
+                }}
                 className={`h-8 w-8 inline-flex items-center justify-center rounded-lg border transition ${
                   toolsMenuOpen
                     ? 'bg-slate-800 text-white border-slate-700'
@@ -1608,14 +1632,17 @@ export default function ChatView({ onInspectCitation }) {
               </button>
 
               {toolsMenuOpen && (
-                <div className="absolute right-0 mt-1.5 w-48 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xl py-1 z-50">
+                <div
+                  style={{ top: `${toolsMenuPos.top}px`, left: `${toolsMenuPos.left}px` }}
+                  className="fixed z-50 w-48 max-w-[calc(100vw-24px)] rounded-xl bg-slate-900 border border-slate-700 shadow-xl py-1"
+                >
                   <button
                     type="button"
                     onClick={() => {
                       setToolsMenuOpen(false);
                       setQuizOpen(true);
                     }}
-                    className="w-full px-3 py-2 text-left text-xs flex items-center gap-2 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+                    className="w-full px-3 py-2 text-left text-xs flex items-center gap-2 text-slate-200 hover:bg-slate-800 transition"
                   >
                     <BrainCircuit className="w-3.5 h-3.5 text-purple-400" />
                     <span>Quiz Me &amp; Flashcards</span>
@@ -1628,7 +1655,7 @@ export default function ChatView({ onInspectCitation }) {
                         setToolsMenuOpen(false);
                         setShowTuning((t) => !t);
                       }}
-                      className="w-full px-3 py-2 text-left text-xs flex items-center gap-2 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+                      className="w-full px-3 py-2 text-left text-xs flex items-center gap-2 text-slate-200 hover:bg-slate-800 transition"
                     >
                       <SlidersHorizontal className="w-3.5 h-3.5 text-amber-400" />
                       <span>{showTuning ? 'Hide RAG Tuning' : 'RAG Tuning'}</span>
@@ -1642,7 +1669,7 @@ export default function ChatView({ onInspectCitation }) {
                       setToolsMenuOpen(false);
                       handleExportMarkdown();
                     }}
-                    className="w-full px-3 py-2 text-left text-xs flex items-center gap-2 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 transition"
+                    className="w-full px-3 py-2 text-left text-xs flex items-center gap-2 text-slate-200 hover:bg-slate-800 disabled:opacity-40 transition"
                   >
                     <Download className="w-3.5 h-3.5 text-emerald-400" />
                     <span>Export .md</span>
