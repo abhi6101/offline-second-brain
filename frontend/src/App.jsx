@@ -73,7 +73,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-[#090D16] text-slate-900 dark:text-slate-100 flex flex-col transition-colors duration-200">
+    <div className="min-h-screen w-full overflow-x-hidden bg-slate-50 dark:bg-[#090D16] text-slate-900 dark:text-slate-100 flex flex-col transition-colors duration-200">
       <Navbar
         activeTab={activeTab}
         setActiveTab={setActiveTab}
@@ -81,7 +81,7 @@ export default function App() {
       />
 
       {/* Main Tab Content */}
-      <main className="flex-1">
+      <main className="flex-1 min-w-0">
         {activeTab === 'qa' && <ChatView onInspectCitation={setInspectedCitation} />}
         {activeTab === 'docs' && <DocumentLibrary />}
         {activeTab === 'eval' && <EvalDashboard />}

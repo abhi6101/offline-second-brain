@@ -1154,6 +1154,9 @@ export default function ChatView({ onInspectCitation }) {
 
   const handleSelectThread = async (thread) => {
     setActiveThreadId(thread.id);
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+      setHistoryOpen(false);
+    }
     try {
       const res = await api.get(`/threads/${thread.id}`);
       const threadMode = res.data.thread?.mode || thread.mode || 'OFFLINE';
@@ -1322,7 +1325,7 @@ export default function ChatView({ onInspectCitation }) {
       />
 
       {/* Main Chat & Study Area */}
-      <div className="flex-1 flex flex-col h-full max-w-5xl mx-auto w-full px-2.5 sm:px-4 py-2 sm:py-3 gap-2.5 sm:gap-3 overflow-hidden">
+      <div className="flex-1 min-w-0 flex flex-col h-full max-w-5xl mx-auto w-full px-2.5 sm:px-4 py-2 sm:py-3 gap-2 sm:gap-3 overflow-hidden">
         {/* Top Control Bar: Sidebar Toggle, Scope, Tuning, Export */}
         <div
           className={`bg-slate-900 border rounded-xl px-2.5 sm:px-3.5 py-2 flex flex-wrap items-center justify-between text-xs gap-2 shrink-0 transition-colors duration-300 ${
@@ -2377,7 +2380,7 @@ export default function ChatView({ onInspectCitation }) {
         )}
 
         {/* Input Bar */}
-        <form onSubmit={handleSend} className="flex gap-2 shrink-0 items-center">
+        <form onSubmit={handleSend} className="w-full min-w-0 flex gap-2 shrink-0 items-center pb-1">
           <input
             ref={pdfInputRef}
             type="file"

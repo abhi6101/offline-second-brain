@@ -174,7 +174,7 @@ export default function EvalDashboard() {
   return (
     <div className="max-w-5xl mx-auto w-full px-4 py-6 space-y-6">
       {/* 6 KPI Cards: Including Refusal Rate & Grounding Confidence */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3">
         <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3.5 space-y-1 shadow-lg">
           <div className="flex items-center justify-between text-slate-400 text-[11px]">
             <span>Total Queries</span>
@@ -343,8 +343,8 @@ export default function EvalDashboard() {
         )}
 
         {/* Benchmark Results Table */}
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
+        <div className="w-full overflow-x-auto">
+          <table className="w-full min-w-[480px] text-left text-xs">
             <thead className="bg-slate-950/80 text-slate-400 uppercase text-[10px] tracking-wider border-b border-slate-800">
               <tr>
                 <th className="p-3">Golden Test Query</th>
@@ -485,8 +485,8 @@ export default function EvalDashboard() {
         )}
 
         {/* Golden Pairs Table */}
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
+        <div className="w-full overflow-x-auto">
+          <table className="w-full min-w-[480px] text-left text-xs">
             <thead className="bg-slate-950/80 text-slate-400 uppercase text-[10px] tracking-wider border-b border-slate-800">
               <tr>
                 <th className="p-3">Question</th>
