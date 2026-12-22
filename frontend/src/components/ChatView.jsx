@@ -1954,8 +1954,8 @@ export default function ChatView({ onInspectCitation }) {
         {(aiMode === 'ONLINE' || aiMode === 'AUTO') && showOnlineSettings && (
           <div className="bg-slate-900/90 border border-indigo-500/30 rounded-xl p-2.5 text-xs space-y-2 shrink-0 shadow-lg">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Globe className="w-4 h-4 text-indigo-400" />
+              <div className="flex items-center gap-2 flex-wrap flex-1 min-w-0">
+                <Globe className="w-4 h-4 text-indigo-400 shrink-0" />
                 <span className="font-semibold text-indigo-200">Online ChatGPT Mode Settings</span>
                 {configuredSlots.length > 0 ? (
                   <span className="px-2 py-0.5 bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 rounded-full text-[10px]">
@@ -1967,18 +1967,29 @@ export default function ChatView({ onInspectCitation }) {
                   </span>
                 )}
               </div>
-              <label className="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={useWebSearch}
-                  onChange={(e) => {
-                    setUseWebSearch(e.target.checked);
-                    localStorage.setItem(scopedKey('useWebSearch'), String(e.target.checked));
-                  }}
-                  className="accent-indigo-500"
-                />
-                <span>Include Live Web Search (Wikipedia &amp; DuckDuckGo)</span>
-              </label>
+              <div className="flex items-center gap-2 ml-auto">
+                <label className="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={useWebSearch}
+                    onChange={(e) => {
+                      setUseWebSearch(e.target.checked);
+                      localStorage.setItem(scopedKey('useWebSearch'), String(e.target.checked));
+                    }}
+                    className="accent-indigo-500"
+                  />
+                  <span>Include Live Web Search (Wikipedia &amp; DuckDuckGo)</span>
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setShowOnlineSettings(false)}
+                  className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition shrink-0"
+                  title="Close Online settings"
+                  aria-label="Close Online settings"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
             {!isEditingOnline ? (
