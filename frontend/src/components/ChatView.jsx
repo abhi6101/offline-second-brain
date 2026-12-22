@@ -389,6 +389,15 @@ export default function ChatView({ onInspectCitation }) {
   const [speakingMsgId, setSpeakingMsgId] = useState(null);
   const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
+  const [isCompactMobile, setIsCompactMobile] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 640 : false
+  );
+
+  useEffect(() => {
+    const onResize = () => setIsCompactMobile(window.innerWidth < 640);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   const messagesContainerRef = useRef(null);
   const isAtBottomRef = useRef(true);
@@ -1475,7 +1484,7 @@ export default function ChatView({ onInspectCitation }) {
             )}
           </div>
 
-          <div className="flex items-center gap-1.5 flex-wrap">
+          <div className="flex items-center gap-1 sm:gap-1.5 flex-wrap">
             {/* Live Local AI Status Indicator */}
             <button
               type="button"
@@ -1488,7 +1497,7 @@ export default function ChatView({ onInspectCitation }) {
                   ? 'Local AI (Ollama) is Offline or unreachable — Click to recheck'
                   : 'Checking Local AI (Ollama) status...'
               }
-              className={`h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg border text-[11px] font-medium whitespace-nowrap transition shrink-0 ${
+              className={`h-7 sm:h-8 inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 rounded-lg border text-[11px] sm:text-xs font-medium whitespace-nowrap transition shrink-0 ${
                 localAiStatus === 'online'
                   ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/15'
                   : localAiStatus === 'offline'
@@ -1523,7 +1532,7 @@ export default function ChatView({ onInspectCitation }) {
                   localStorage.setItem('aiMode', 'OFFLINE');
                   setShowOnlineSettings(false);
                 }}
-                className={`flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium transition ${
+                className={`flex items-center gap-1 px-1.5 sm:px-2 py-1 rounded-md text-[11px] font-medium transition ${
                   aiMode === 'OFFLINE'
                     ? 'bg-emerald-600/20 text-emerald-300 border border-emerald-500/40'
                     : 'text-slate-400 hover:text-slate-200'
@@ -2271,7 +2280,7 @@ export default function ChatView({ onInspectCitation }) {
         {/* Starter Prompts + Study Mode Preset Pills (Only on fresh/new chat before conversation starts) */}
         {!messages.some((m) => m.role === 'user') && !streamingActive && !loading && (
           <div className="space-y-1.5 shrink-0">
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               <span className="text-[10px] text-slate-500 font-medium uppercase tracking-wider pl-1 shrink-0">
                 Try:
               </span>
@@ -2289,7 +2298,7 @@ export default function ChatView({ onInspectCitation }) {
                 </button>
               ))}
             </div>
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             <span className="text-[10px] text-slate-500 font-medium uppercase tracking-wider pl-1 shrink-0">
               Study Mode:
             </span>
@@ -2404,7 +2413,7 @@ export default function ChatView({ onInspectCitation }) {
             type="button"
             disabled={loading || uploadingPdf}
             onClick={() => pdfInputRef.current?.click()}
-            className="p-3 bg-slate-900 hover:bg-slate-800 border border-slate-800 hover:border-blue-500/50 text-slate-300 hover:text-blue-400 disabled:opacity-50 rounded-xl transition shrink-0"
+            className="p-2.5 sm:p-3 bg-slate-900 hover:bg-slate-800 border border-slate-800 hover:border-blue-500/50 text-slate-300 hover:text-blue-400 disabled:opacity-50 rounded-xl transition shrink-0"
             title={
               aiMode === 'ONLINE'
                 ? 'Attach PDF, DOC/DOCX, TXT, or Image'
@@ -2424,7 +2433,9 @@ export default function ChatView({ onInspectCitation }) {
             onChange={handleInputChange}
             onKeyDown={handleInputKeyDown}
             placeholder={
-              aiMode === 'ONLINE'
+              isCompactMobile
+                ? 'Ask your notes or web...'
+                : aiMode === 'ONLINE'
                 ? 'Ask anything or attach a PDF, doc, or image...'
                 : aiMode === 'AUTO'
                 ? `Auto mode: searches offline notes first, then Online AI if needed (${STUDY_MODES.find((m) => m.id === studyMode)?.label})...`
@@ -2433,7 +2444,7 @@ export default function ChatView({ onInspectCitation }) {
                 : `Attach a PDF or ask from your notes (${STUDY_MODES.find((m) => m.id === studyMode)?.label})...`
             }
             disabled={loading}
-            className={`flex-1 min-w-0 resize-none overflow-y-auto max-h-[140px] bg-[#FFFFFF] dark:bg-slate-900 border rounded-xl px-3 sm:px-4 py-2.5 sm:py-3 text-xs text-[#0F172A] dark:text-white placeholder-[#64748B] dark:placeholder-slate-500 focus:outline-none transition ${
+            className={`flex-1 min-w-0 min-h-[42px] max-h-28 resize-none overflow-y-auto bg-[#FFFFFF] dark:bg-slate-900 border rounded-xl px-3 sm:px-4 py-2.5 text-xs text-[#0F172A] dark:text-white placeholder-[#64748B] dark:placeholder-slate-500 focus:outline-none transition ${
               isOnline
                 ? 'border-[#E2E8F0] dark:border-violet-500/35 focus:border-violet-500'
                 : 'border-[#E2E8F0] dark:border-emerald-500/30 focus:border-emerald-500'
@@ -2443,7 +2454,7 @@ export default function ChatView({ onInspectCitation }) {
             type="button"
             disabled={loading}
             onClick={handleToggleVoice}
-            className={`p-3 rounded-xl border transition shrink-0 ${
+            className={`p-2.5 sm:p-3 rounded-xl border transition shrink-0 ${
               listening
                 ? 'bg-red-600/20 border-red-500/60 text-red-400 animate-pulse'
                 : 'bg-slate-900 hover:bg-slate-800 border-slate-800 hover:border-purple-500/50 text-slate-300 hover:text-purple-400'
@@ -2456,7 +2467,7 @@ export default function ChatView({ onInspectCitation }) {
             <button
               type="button"
               onClick={handleStopGenerating}
-              className="px-3.5 sm:px-5 py-2.5 sm:py-3 bg-red-600 hover:bg-red-500 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 sm:gap-2 transition shadow-lg shadow-red-600/20 shrink-0"
+              className="px-3 sm:px-5 py-2.5 sm:py-3 bg-red-600 hover:bg-red-500 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 sm:gap-2 transition shadow-lg shadow-red-600/20 shrink-0"
               title="Stop generating"
             >
               <Square className="w-3.5 h-3.5 fill-current" />
@@ -2465,15 +2476,16 @@ export default function ChatView({ onInspectCitation }) {
           ) : (
             <button
               type="submit"
-              disabled={!input.trim()}
-              className={`px-3.5 sm:px-5 py-2.5 sm:py-3 disabled:opacity-50 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 sm:gap-2 transition shadow-lg shrink-0 ${
+              disabled={!input.trim() && !(aiMode === 'ONLINE' && onlineAttachments.length > 0)}
+              className={`px-3 sm:px-5 py-2.5 sm:py-3 disabled:opacity-50 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 sm:gap-2 transition shadow-lg shrink-0 ${
                 isOnline
                   ? 'bg-violet-600 hover:bg-violet-500 shadow-violet-600/20'
                   : 'bg-emerald-600 hover:bg-emerald-500 shadow-emerald-600/20'
               }`}
+              title="Send"
             >
               <Send className="w-3.5 h-3.5" />
-              <span>Ask</span>
+              <span className="hidden min-[400px]:inline">Ask</span>
             </button>
           )}
         </form>

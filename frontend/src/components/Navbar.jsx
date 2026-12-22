@@ -46,7 +46,7 @@ export default function Navbar({ activeTab, setActiveTab, onGoHome }) {
       </div>
 
       {/* Primary Navigation Tabs */}
-      <nav className="order-3 lg:order-2 w-full lg:w-auto flex items-center justify-center gap-1 p-1 bg-slate-950/70 border border-slate-800 rounded-xl overflow-x-auto">
+      <nav className="order-3 lg:order-2 w-full lg:w-auto flex items-center justify-center gap-1 p-1 bg-slate-950/70 border border-slate-800 rounded-xl overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         <button
           onClick={() => setActiveTab('qa')}
           className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap transition ${
