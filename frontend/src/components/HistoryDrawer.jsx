@@ -177,7 +177,7 @@ export default function HistoryDrawer({
       {/* Mobile Backdrop */}
       {isOpen && (
         <div
-          className="fixed inset-0 bg-black/60 backdrop-blur-sm z-30 lg:hidden"
+          className="fixed inset-0 bg-black/60 backdrop-blur-sm z-40 lg:hidden"
           onClick={onClose}
         />
       )}
@@ -185,9 +185,13 @@ export default function HistoryDrawer({
       {/* ChatGPT-style Resizable Left Sidebar */}
       <aside
         style={{ width: `${sidebarWidth}px` }}
-        className={`fixed lg:static relative top-0 bottom-0 left-0 z-30 lg:z-20 max-w-[85vw] flex flex-col bg-slate-950/95 lg:bg-slate-900/80 border-r border-slate-800/90 backdrop-blur-md ${
+        className={`fixed inset-y-0 left-0 z-50 lg:static lg:z-20 max-w-[85vw] flex flex-col bg-slate-950/95 lg:bg-slate-900/80 border-r border-slate-800/90 backdrop-blur-md ${
           isResizing ? '' : 'transition-transform duration-200 ease-in-out'
-        } h-full shrink-0 ${isOpen ? 'translate-x-0' : '-translate-x-full lg:hidden'}`}
+        } h-full shrink-0 ${
+          isOpen
+            ? 'translate-x-0'
+            : '-translate-x-full pointer-events-none lg:pointer-events-auto lg:hidden'
+        }`}
       >
         {/* Top Bar: New Chat + Collapse */}
         <div className="p-3 border-b border-slate-800/80 flex items-center gap-2 shrink-0">

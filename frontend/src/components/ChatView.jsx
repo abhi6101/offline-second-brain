@@ -1304,7 +1304,7 @@ export default function ChatView({ onInspectCitation }) {
   return (
     <div
       data-ai-mode={normalizedAiMode}
-      className="flex h-[calc(100dvh-108px)] lg:h-[calc(100dvh-64px)] w-full overflow-hidden bg-[#F8FAFC] dark:bg-[#090D16] transition-colors duration-200"
+      className="relative flex w-full min-w-0 flex-1 h-[calc(100dvh-108px)] lg:h-[calc(100dvh-64px)] overflow-hidden bg-[#F8FAFC] dark:bg-[#090D16] transition-colors duration-200"
     >
       {/* Collapsible ChatGPT-Style History Sidebar */}
       <HistoryDrawer
