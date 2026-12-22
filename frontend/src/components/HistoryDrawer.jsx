@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
+import { usePwaInstall } from '../hooks/usePwaInstall';
 import ProfileModal from './ProfileModal';
 import {
   MessageSquare,
@@ -25,6 +26,7 @@ import {
   FileText,
   BarChart3,
   ShieldCheck,
+  Download,
 } from 'lucide-react';
 
 function groupThreadsByDate(threads) {
@@ -91,6 +93,7 @@ export default function HistoryDrawer({
 }) {
   const { user, isAdmin, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
+  const { canInstall, promptInstall } = usePwaInstall();
   const [profileOpen, setProfileOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [modeFilter, setModeFilter] = useState('ALL');
@@ -559,40 +562,54 @@ export default function HistoryDrawer({
             )}
           </div>
         )}
-        {/* Mobile Sidebar Footer (< md): Profile, Theme Toggle, Logout */}
+        {/* Mobile Sidebar Footer (< md): Install App, Profile, Theme Toggle, Logout */}
         {user && (
-          <div className="flex md:hidden items-center justify-between gap-2 p-2.5 border-t border-slate-800/80 bg-slate-950/70 shrink-0">
-            <button
-              type="button"
-              onClick={() => setProfileOpen(true)}
-              className="flex-1 min-w-0 flex items-center gap-2 px-2.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs text-slate-200 transition"
-              title="View & edit profile"
-            >
-              <User className="w-3.5 h-3.5 text-blue-400 shrink-0" />
-              <span className="font-medium truncate">{user.displayName || user.username}</span>
-            </button>
+          <div className="md:hidden border-t border-slate-800/80 bg-slate-950/70 shrink-0">
+            {canInstall && (
+              <div className="px-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={promptInstall}
+                  className="w-full flex items-center justify-center gap-1.5 py-1.5 rounded-xl bg-blue-600/20 hover:bg-blue-600/30 border border-blue-500/40 text-blue-300 text-xs font-medium transition"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Install App</span>
+                </button>
+              </div>
+            )}
+            <div className="flex items-center justify-between gap-2 p-2.5">
+              <button
+                type="button"
+                onClick={() => setProfileOpen(true)}
+                className="flex-1 min-w-0 flex items-center gap-2 px-2.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs text-slate-200 transition"
+                title="View & edit profile"
+              >
+                <User className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                <span className="font-medium truncate">{user.displayName || user.username}</span>
+              </button>
 
-            <button
-              type="button"
-              onClick={toggleTheme}
-              className="p-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 transition shrink-0"
-              title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-            >
-              {theme === 'dark' ? (
-                <Sun className="w-4 h-4 text-amber-400" />
-              ) : (
-                <Moon className="w-4 h-4 text-indigo-400" />
-              )}
-            </button>
+              <button
+                type="button"
+                onClick={toggleTheme}
+                className="p-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 transition shrink-0"
+                title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+              >
+                {theme === 'dark' ? (
+                  <Sun className="w-4 h-4 text-amber-400" />
+                ) : (
+                  <Moon className="w-4 h-4 text-indigo-400" />
+                )}
+              </button>
 
-            <button
-              type="button"
-              onClick={logout}
-              className="p-2 rounded-xl bg-slate-900 hover:bg-red-500/15 border border-slate-800 hover:border-red-500/30 text-slate-300 hover:text-red-400 transition shrink-0"
-              title="Logout"
-            >
-              <LogOut className="w-4 h-4" />
-            </button>
+              <button
+                type="button"
+                onClick={logout}
+                className="p-2 rounded-xl bg-slate-900 hover:bg-red-500/15 border border-slate-800 hover:border-red-500/30 text-slate-300 hover:text-red-400 transition shrink-0"
+                title="Logout"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
+            </div>
           </div>
         )}
 
