@@ -391,6 +391,7 @@ export default function ChatView({ onInspectCitation }) {
   const [speakingMsgId, setSpeakingMsgId] = useState(null);
   const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
+  const [mobileDocMenuOpen, setMobileDocMenuOpen] = useState(false);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
   const [isCompactMobile, setIsCompactMobile] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth < 640 : false
@@ -428,6 +429,7 @@ export default function ChatView({ onInspectCitation }) {
         setToolsMenuOpen(false);
         setProviderMenuOpen(false);
         setMobileSheetOpen(false);
+        setMobileDocMenuOpen(false);
       }
     };
     document.addEventListener('mousedown', handleOutside);
@@ -1554,25 +1556,102 @@ export default function ChatView({ onInspectCitation }) {
                 <span className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
                   Document Scope
                 </span>
-                <select
-                  value={aiMode === 'ONLINE' ? onlineDocScope : scope}
-                  onChange={(e) =>
-                    aiMode === 'ONLINE'
-                      ? setOnlineDocScope(e.target.value)
-                      : setScope(e.target.value)
-                  }
-                  className="w-full h-9 bg-slate-950 border border-slate-800 rounded-lg px-2.5 text-xs text-slate-200 outline-none focus:border-blue-500"
-                >
-                  {aiMode === 'ONLINE' && (
-                    <option value="__NONE__">None — Web / General only</option>
-                  )}
-                  <option value="">All Notes (Server + Local)</option>
-                  {documents.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      [{d.storageSide === 'LOCAL' ? 'Local' : 'Server'}] {d.fileName}
-                    </option>
-                  ))}
-                </select>
+                {(() => {
+                  const activeDocValue = aiMode === 'ONLINE' ? onlineDocScope : scope;
+                  const setDocValue = (val) => {
+                    if (aiMode === 'ONLINE') {
+                      setOnlineDocScope(val);
+                    } else {
+                      setScope(val);
+                    }
+                    setMobileDocMenuOpen(false);
+                  };
+                  const selectedDoc = documents.find((d) => d.id === activeDocValue);
+                  const activeDocLabel =
+                    activeDocValue === '__NONE__'
+                      ? 'None — Web / General only'
+                      : !activeDocValue
+                      ? 'All Notes (Server + Local)'
+                      : selectedDoc
+                      ? `[${selectedDoc.storageSide === 'LOCAL' ? 'Local' : 'Server'}] ${selectedDoc.fileName}`
+                      : 'Selected Document';
+
+                  return (
+                    <div>
+                      <button
+                        type="button"
+                        onClick={() => setMobileDocMenuOpen((o) => !o)}
+                        className="w-full h-9 flex items-center justify-between gap-2 bg-slate-950 border border-slate-800 hover:border-slate-700 rounded-lg px-2.5 text-xs text-slate-200 transition"
+                      >
+                        <span className="truncate">{activeDocLabel}</span>
+                        <ChevronDown
+                          className={`w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform ${
+                            mobileDocMenuOpen ? 'rotate-180' : ''
+                          }`}
+                        />
+                      </button>
+
+                      {mobileDocMenuOpen && (
+                        <div className="w-full max-h-48 overflow-y-auto mt-1 rounded-lg border border-slate-700 bg-slate-900 py-1">
+                          {aiMode === 'ONLINE' && (
+                            <button
+                              type="button"
+                              onClick={() => setDocValue('__NONE__')}
+                              className={`w-full px-2.5 py-2 text-left text-xs flex items-center justify-between gap-2 transition ${
+                                activeDocValue === '__NONE__'
+                                  ? 'bg-indigo-500/15 text-indigo-300 font-medium'
+                                  : 'text-slate-200 hover:bg-slate-800'
+                              }`}
+                            >
+                              <span className="truncate">None — Web / General only</span>
+                              {activeDocValue === '__NONE__' && (
+                                <Check className="w-3.5 h-3.5 shrink-0 text-indigo-400" />
+                              )}
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => setDocValue('')}
+                            className={`w-full px-2.5 py-2 text-left text-xs flex items-center justify-between gap-2 transition ${
+                              activeDocValue === ''
+                                ? 'bg-blue-500/15 text-blue-300 font-medium'
+                                : 'text-slate-200 hover:bg-slate-800'
+                            }`}
+                          >
+                            <span className="truncate">All Notes (Server + Local)</span>
+                            {activeDocValue === '' && (
+                              <Check className="w-3.5 h-3.5 shrink-0 text-blue-400" />
+                            )}
+                          </button>
+
+                          {documents.map((d) => {
+                            const isSelected = activeDocValue === d.id;
+                            return (
+                              <button
+                                key={d.id}
+                                type="button"
+                                onClick={() => setDocValue(d.id)}
+                                className={`w-full px-2.5 py-2 text-left text-xs flex items-center justify-between gap-2 transition ${
+                                  isSelected
+                                    ? 'bg-blue-500/15 text-blue-300 font-medium'
+                                    : 'text-slate-200 hover:bg-slate-800'
+                                }`}
+                              >
+                                <span className="truncate">
+                                  [{d.storageSide === 'LOCAL' ? 'Local' : 'Server'}] {d.fileName}
+                                </span>
+                                {isSelected && (
+                                  <Check className="w-3.5 h-3.5 shrink-0 text-blue-400" />
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
 
               <div className="flex items-center gap-1.5 pt-1 border-t border-slate-800">
