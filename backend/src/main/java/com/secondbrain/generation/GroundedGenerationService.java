@@ -233,7 +233,7 @@ public class GroundedGenerationService {
         }
 
         if (!ollamaStatusService.isOllamaReachable()) {
-            if (isAuto && request != null && onlineAiService.hasApiKey(request.getOnlineApiKey())) {
+            if (isAuto && request != null && onlineAiService.hasAnyApiKey(request)) {
                 String note = "Local offline engine (Ollama) is currently offline; answered using Online AI.";
                 return runOnlineSync(queryId, userId, threadId, docFilter, query, Collections.emptyList(), recentTurns, retrievalMs, effectiveMode, request, true, note, Collections.emptyList());
             }
@@ -292,23 +292,39 @@ public class GroundedGenerationService {
         boolean useWeb = request == null || request.getUseWebSearch() == null || Boolean.TRUE.equals(request.getUseWebSearch());
         String webContext = useWeb ? onlineAiService.fetchWebContext(query) : "";
         PreparedPrompt onlinePrepared = prepareOnlinePrompt(query, chunks, recentTurns, effectiveMode, webContext);
-        boolean hasKey = request != null && onlineAiService.hasApiKey(request.getOnlineApiKey());
+        boolean hasKey = onlineAiService.hasAnyApiKey(request);
 
         long tStart = System.currentTimeMillis();
         String answer;
+        String usedProvider = hasKey ? onlineAiService.inferProviderLabel(request != null ? request.getOnlineBaseUrl() : null, null) : "Local Ollama";
+        String usedModel = hasKey ? (request != null ? request.getOnlineModel() : null) : "qwen2.5:3b";
+        String fallbackFrom = null;
         try {
             if (hasKey) {
                 String userOnlyPrompt = onlinePrepared.fullPrompt().substring(ONLINE_SYSTEM_PROMPT.length()).trim();
-                answer = onlineAiService.streamOpenAiCompatible(
+                OnlineAiService.ProviderAttemptResult result = onlineAiService.streamWithFallback(
                         ONLINE_SYSTEM_PROMPT,
                         userOnlyPrompt,
-                        request.getOnlineBaseUrl(),
-                        request.getOnlineModel(),
-                        request.getOnlineApiKey(),
+                        request,
                         token -> {}
                 );
+                answer = result.answer();
+                usedProvider = result.usedProvider();
+                usedModel = result.usedModel();
+                fallbackFrom = result.fallbackFrom();
             } else {
                 answer = chatModel.call(new Prompt(onlinePrepared.fullPrompt())).getResult().getOutput().getText().trim();
+            }
+        } catch (OnlineAiService.OnlineApiException ex) {
+            if (!ex.isAuthError() && ollamaStatusService.isOllamaReachable()) {
+                logger.warn("All online providers failed ({}); falling back to local Ollama.", ex.getMessage());
+                answer = chatModel.call(new Prompt(onlinePrepared.fullPrompt())).getResult().getOutput().getText().trim();
+                usedProvider = "Local Ollama";
+                usedModel = "qwen2.5:3b";
+                fallbackFrom = ex.getProviderName() + " " + ex.reasonSummary();
+            } else {
+                logger.error("Online sync generation failed: {}", ex.getMessage());
+                answer = ex.getMessage();
             }
         } catch (Exception e) {
             logger.error("Online sync generation failed: {}", e.getMessage());
@@ -324,6 +340,9 @@ public class GroundedGenerationService {
         resp.setAutoFallbackUsed(autoFallbackUsed);
         resp.setOfflineNote(offlineNote);
         resp.setOnlineApiKeyConfigured(hasKey);
+        resp.setUsedProvider(usedProvider);
+        resp.setUsedModel(usedModel);
+        resp.setFallbackFrom(fallbackFrom);
         return resp;
     }
 
@@ -342,7 +361,7 @@ public class GroundedGenerationService {
         boolean isAuto = request != null && "AUTO".equalsIgnoreCase(request.getMode());
 
         if (!isOnline && !ollamaStatusService.isOllamaReachable()) {
-            if (isAuto && request != null && onlineAiService.hasApiKey(request.getOnlineApiKey())) {
+            if (isAuto && request != null && onlineAiService.hasAnyApiKey(request)) {
                 String offlineNote = "Local offline engine (Ollama) is currently offline; answered using Online AI.";
                 streamOnlineAnswer(emitter, queryId, userId, threadId, threadTitle, docFilter, query,
                         Collections.emptyList(), recentTurns, retrievalMs, studyMode, request, true, offlineNote, Collections.emptyList());
@@ -479,7 +498,7 @@ public class GroundedGenerationService {
         boolean useWeb = request == null || request.getUseWebSearch() == null || Boolean.TRUE.equals(request.getUseWebSearch());
         String webContext = useWeb ? onlineAiService.fetchWebContext(query) : "";
         PreparedPrompt onlinePrepared = prepareOnlinePrompt(query, chunks, recentTurns, studyMode, webContext);
-        boolean hasKey = request != null && onlineAiService.hasApiKey(request.getOnlineApiKey());
+        boolean hasKey = onlineAiService.hasAnyApiKey(request);
         List<CitationDto> mergedCitations = (offlineCitations != null && !offlineCitations.isEmpty())
                 ? offlineCitations
                 : onlinePrepared.citations();
@@ -512,12 +531,10 @@ public class GroundedGenerationService {
             CompletableFuture.runAsync(() -> {
                 try {
                     String userOnlyPrompt = onlinePrepared.fullPrompt().substring(ONLINE_SYSTEM_PROMPT.length()).trim();
-                    String finalAnswer = onlineAiService.streamOpenAiCompatible(
+                    OnlineAiService.ProviderAttemptResult result = onlineAiService.streamWithFallback(
                             ONLINE_SYSTEM_PROMPT,
                             userOnlyPrompt,
-                            request.getOnlineBaseUrl(),
-                            request.getOnlineModel(),
-                            request.getOnlineApiKey(),
+                            request,
                             token -> {
                                 try {
                                     sendSseEvent(emitter, "token", Map.of("text", token));
@@ -526,7 +543,7 @@ public class GroundedGenerationService {
                     );
                     double genMs = (double) (System.currentTimeMillis() - tStart);
                     double totalMs = Math.round((retrievalMs + genMs) * 10.0) / 10.0;
-                    logQuery(queryId, userId, threadId, docFilter, query, finalAnswer, mergedCitations, retrievalMs, genMs, false, onlinePrepared.topScore(), onlinePrepared.effectiveMode());
+                    logQuery(queryId, userId, threadId, docFilter, query, result.answer(), mergedCitations, retrievalMs, genMs, false, onlinePrepared.topScore(), onlinePrepared.effectiveMode());
 
                     Map<String, Object> donePayload = new HashMap<>();
                     donePayload.put("queryId", queryId);
@@ -541,10 +558,30 @@ public class GroundedGenerationService {
                     donePayload.put("resolvedMode", "ONLINE");
                     donePayload.put("autoFallbackUsed", autoFallbackUsed);
                     donePayload.put("onlineApiKeyConfigured", true);
+                    donePayload.put("usedProvider", result.usedProvider());
+                    donePayload.put("usedModel", result.usedModel());
+                    if (result.fallbackFrom() != null) {
+                        donePayload.put("fallbackFrom", result.fallbackFrom());
+                    }
                     if (offlineNote != null) {
                         donePayload.put("offlineNote", offlineNote);
                     }
                     sendSseEvent(emitter, "done", donePayload);
+                    emitter.complete();
+                } catch (OnlineAiService.OnlineApiException ex) {
+                    if (!ex.isAuthError() && ollamaStatusService.isOllamaReachable()) {
+                        logger.warn("Online providers failed ({}); falling back to local Ollama.", ex.getMessage());
+                        streamWithOllama(
+                                emitter, queryId, userId, threadId, threadTitle, docFilter, query,
+                                onlinePrepared, retrievalMs, false,
+                                "Local Ollama", "qwen2.5:3b", ex.getProviderName() + " " + ex.reasonSummary()
+                        );
+                        return;
+                    }
+                    logger.error("Online API streaming failed: {}", ex.getMessage());
+                    try {
+                        sendSseEvent(emitter, "error", Map.of("message", ex.getMessage()));
+                    } catch (Exception ignored) {}
                     emitter.complete();
                 } catch (Exception ex) {
                     logger.error("Online API streaming failed: {}", ex.getMessage());
@@ -632,6 +669,12 @@ public class GroundedGenerationService {
 
     private void streamWithOllama(SseEmitter emitter, String queryId, Long userId, String threadId, String threadTitle,
                                   String docFilter, String query, PreparedPrompt prepared, double retrievalMs, boolean checkRefusal) {
+        streamWithOllama(emitter, queryId, userId, threadId, threadTitle, docFilter, query, prepared, retrievalMs, checkRefusal, null, null, null);
+    }
+
+    private void streamWithOllama(SseEmitter emitter, String queryId, Long userId, String threadId, String threadTitle,
+                                  String docFilter, String query, PreparedPrompt prepared, double retrievalMs, boolean checkRefusal,
+                                  String usedProvider, String usedModel, String fallbackFrom) {
 
         long tStart = System.currentTimeMillis();
         StringBuilder fullAnswer = new StringBuilder();
@@ -680,17 +723,20 @@ public class GroundedGenerationService {
                     }
 
                     try {
-                        sendSseEvent(emitter, "done", Map.of(
-                                "queryId", queryId,
-                                "threadId", threadId,
-                                "threadTitle", threadTitle,
-                                "retrievalMs", retrievalMs,
-                                "generationMs", genMs,
-                                "totalLatencyMs", totalMs,
-                                "refused", isRefused,
-                                "topSimilarityScore", prepared.topScore(),
-                                "studyMode", prepared.effectiveMode()
-                        ));
+                        Map<String, Object> donePayload = new HashMap<>();
+                        donePayload.put("queryId", queryId);
+                        donePayload.put("threadId", threadId);
+                        donePayload.put("threadTitle", threadTitle);
+                        donePayload.put("retrievalMs", retrievalMs);
+                        donePayload.put("generationMs", genMs);
+                        donePayload.put("totalLatencyMs", totalMs);
+                        donePayload.put("refused", isRefused);
+                        donePayload.put("topSimilarityScore", prepared.topScore());
+                        donePayload.put("studyMode", prepared.effectiveMode());
+                        if (usedProvider != null) donePayload.put("usedProvider", usedProvider);
+                        if (usedModel != null) donePayload.put("usedModel", usedModel);
+                        if (fallbackFrom != null) donePayload.put("fallbackFrom", fallbackFrom);
+                        sendSseEvent(emitter, "done", donePayload);
                     } catch (Exception ignored) {}
                     emitter.complete();
                 }

@@ -45,6 +45,7 @@ import {
   MoreHorizontal,
   Brain,
   ExternalLink,
+  ChevronDown,
 } from 'lucide-react';
 
 const ONLINE_PROVIDER_PRESETS = [
@@ -167,16 +168,145 @@ export default function ChatView({ onInspectCitation }) {
   const { user } = useAuth();
   const userScope = user?.id != null ? String(user.id) : (user?.username || 'anon');
   const scopedKey = (base) => `${base}_${userScope}`;
-  const [messages, setMessages] = useState([
+
+  // Offline (Strict PDF RAG) vs Auto (Offline-first -> Online fallback) vs Online (ChatGPT + Web) Mode
+  const [aiMode, setAiMode] = useState(() => localStorage.getItem('aiMode') || 'AUTO');
+  const isOnline = aiMode === 'ONLINE';
+  const isAuto = aiMode === 'AUTO';
+  const normalizedAiMode = isOnline ? 'online' : isAuto ? 'auto' : 'offline';
+
+  const [useWebSearch, setUseWebSearch] = useState(() => localStorage.getItem(scopedKey('useWebSearch')) !== 'false');
+  const [onlineBaseUrl, setOnlineBaseUrl] = useState(
+    () => localStorage.getItem(scopedKey('onlineBaseUrl')) || 'https://generativelanguage.googleapis.com/v1beta/openai'
+  );
+  const [onlineModel, setOnlineModel] = useState(() => {
+    const saved = localStorage.getItem(scopedKey('onlineModel'));
+    if (!saved || saved === 'gemini-2.5-flash') {
+      if (saved === 'gemini-2.5-flash') localStorage.setItem(scopedKey('onlineModel'), 'gemini-3.5-flash-lite');
+      return 'gemini-3.5-flash-lite';
+    }
+    return saved;
+  });
+  const [onlineApiKey, setOnlineApiKey] = useState(() => localStorage.getItem(scopedKey('onlineApiKey')) || '');
+
+  const buildDefaultSlots = useCallback(
+    (fallbackBaseUrl, fallbackModel, fallbackKey) => [
+      {
+        id: 'slot-1',
+        provider: 'Gemini',
+        baseUrl: fallbackBaseUrl || 'https://generativelanguage.googleapis.com/v1beta/openai',
+        model: fallbackModel || 'gemini-3.5-flash-lite',
+        apiKey: fallbackKey || '',
+        enabled: true,
+      },
+      {
+        id: 'slot-2',
+        provider: 'Groq',
+        baseUrl: 'https://api.groq.com/openai/v1',
+        model: 'llama-3.3-70b-versatile',
+        apiKey: '',
+        enabled: true,
+      },
+      {
+        id: 'slot-3',
+        provider: 'OpenAI',
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-4o-mini',
+        apiKey: '',
+        enabled: true,
+      },
+    ],
+    []
+  );
+
+  const loadStoredSlots = useCallback(() => {
+    try {
+      const raw = localStorage.getItem(scopedKey('onlineProviderSlots'));
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed.slice(0, 3).map((s, idx) => ({
+            id: s.id || `slot-${idx + 1}`,
+            provider: s.provider || 'Custom AI',
+            baseUrl: s.baseUrl || '',
+            model: s.model || '',
+            apiKey: s.apiKey || '',
+            enabled: s.enabled !== false,
+          }));
+        }
+      }
+    } catch {}
+    return buildDefaultSlots(
+      localStorage.getItem(scopedKey('onlineBaseUrl')),
+      localStorage.getItem(scopedKey('onlineModel')),
+      localStorage.getItem(scopedKey('onlineApiKey'))
+    );
+  }, [buildDefaultSlots, userScope]);
+
+  const [providerSlots, setProviderSlots] = useState(() => loadStoredSlots());
+  const [editingSlotIdx, setEditingSlotIdx] = useState(0);
+  const [activeProviderChoice, setActiveProviderChoice] = useState(
+    () => localStorage.getItem(scopedKey('onlineActiveChoice')) || 'auto'
+  );
+  const [providerMenuOpen, setProviderMenuOpen] = useState(false);
+  const providerMenuRef = useRef(null);
+
+  const configuredSlots = providerSlots.filter((s) => s.enabled !== false && (s.apiKey || '').trim());
+  const selectedSlot =
+    activeProviderChoice === 'auto'
+      ? configuredSlots[0] || providerSlots[0]
+      : providerSlots.find((s) => s.id === activeProviderChoice) || configuredSlots[0] || providerSlots[0];
+
+  const effectiveOnlineModel = selectedSlot?.model || onlineModel;
+  const effectiveOnlineBaseUrl = selectedSlot?.baseUrl || onlineBaseUrl;
+  const effectiveOnlineApiKey = selectedSlot?.apiKey || onlineApiKey;
+
+  const buildWelcomeText = useCallback(
+    (modeValue) => {
+      const modelLabel = formatModelLabel(effectiveOnlineModel);
+      const hasApiKey = Boolean((effectiveOnlineApiKey || '').trim()) || configuredSlots.length > 0;
+      if (modeValue === 'ONLINE') {
+        return `### Welcome to Online Cloud Mode 🌐\n\nChatting directly with **${modelLabel}** (${
+          hasApiKey
+            ? activeProviderChoice === 'auto' && configuredSlots.length > 1
+              ? `Auto Fallback across ${configuredSlots.length} providers`
+              : 'using your saved API key'
+            : 'free cloud fallback — add your own API key in **Online Setup** for higher limits'
+        })${
+          useWebSearch ? ' with **live web search** enabled' : ''
+        }.\n\n*Note: Online mode answers general questions directly without local PDF RAG grounding. Switch to **Offline** or **Auto** to query your uploaded notes.*`;
+      }
+      if (modeValue === 'AUTO') {
+        return `### Welcome to Hybrid Auto Mode ✨\n\nQuestions check your **local PDF study notes** first via Ollama (\`qwen2.5:3b\`) with source citations, and automatically fall back to **${modelLabel}**${
+          hasApiKey ? ' (using your saved API key)' : ' (cloud fallback)'
+        }${useWebSearch ? ' + live web search' : ''} when your notes don't cover the topic.`;
+      }
+      return "### Welcome to your Offline Second Brain! 🎓\n\nAsk questions about your uploaded PDF study notes. Every answer is **strictly grounded** in your documents via local Ollama inference (`qwen2.5:3b`) with clickable source citations.\n\n*Tip: Choose a **Study Mode** below or select past notes from your **Study Notebook**!*";
+    },
+    [effectiveOnlineModel, effectiveOnlineApiKey, configuredSlots.length, activeProviderChoice, useWebSearch]
+  );
+
+  const [messages, setMessages] = useState(() => [
     {
       id: 'welcome',
       role: 'assistant',
-      text: "### Welcome to your Offline Second Brain! 🎓\n\nAsk questions about your uploaded PDF study notes. Every answer is **strictly grounded** in your documents via local Ollama inference (`qwen2.5:3b`) with clickable source citations.\n\n*Tip: Choose a **Study Mode** below or select past notes from your **Study Notebook**!*",
+      text: buildWelcomeText(localStorage.getItem('aiMode') || 'AUTO'),
       citations: [],
       latency: null,
       studyMode: 'STANDARD',
     },
   ]);
+
+  useEffect(() => {
+    setMessages((prev) => {
+      if (prev.length === 1 && prev[0].id === 'welcome') {
+        const nextText = buildWelcomeText(aiMode);
+        if (prev[0].text === nextText) return prev;
+        return [{ ...prev[0], text: nextText }];
+      }
+      return prev;
+    });
+  }, [aiMode, buildWelcomeText]);
   const [input, setInput] = useState(() => {
     try {
       return sessionStorage.getItem('sb_chat_draft') || '';
@@ -203,56 +333,40 @@ export default function ChatView({ onInspectCitation }) {
   const [ollamaTestStatus, setOllamaTestStatus] = useState(null);
   const [testingOllama, setTestingOllama] = useState(false);
 
-  // Offline (Strict PDF RAG) vs Auto (Offline-first -> Online fallback) vs Online (ChatGPT + Web) Mode
-  const [aiMode, setAiMode] = useState(() => localStorage.getItem('aiMode') || 'AUTO');
-  const isOnline = aiMode === 'ONLINE';
-  const isAuto = aiMode === 'AUTO';
-
   useEffect(() => {
-    document.documentElement.setAttribute(
-      'data-ai-mode',
-      isOnline ? 'online' : isAuto ? 'auto' : 'offline'
-    );
-  }, [isOnline, isAuto]);
+    document.documentElement.setAttribute('data-ai-mode', normalizedAiMode);
+  }, [normalizedAiMode]);
   const [showOnlineSettings, setShowOnlineSettings] = useState(false);
-  const [useWebSearch, setUseWebSearch] = useState(() => localStorage.getItem(scopedKey('useWebSearch')) !== 'false');
-  const [onlineBaseUrl, setOnlineBaseUrl] = useState(
-    () => localStorage.getItem(scopedKey('onlineBaseUrl')) || 'https://generativelanguage.googleapis.com/v1beta/openai'
-  );
-  const [onlineModel, setOnlineModel] = useState(() => {
-    const saved = localStorage.getItem(scopedKey('onlineModel'));
-    if (!saved || saved === 'gemini-2.5-flash') {
-      if (saved === 'gemini-2.5-flash') localStorage.setItem(scopedKey('onlineModel'), 'gemini-3.5-flash-lite');
-      return 'gemini-3.5-flash-lite';
-    }
-    return saved;
-  });
-  const [onlineApiKey, setOnlineApiKey] = useState(() => localStorage.getItem(scopedKey('onlineApiKey')) || '');
   const [showOnlineApiKey, setShowOnlineApiKey] = useState(false);
   const [isEditingOnline, setIsEditingOnline] = useState(() => !localStorage.getItem(scopedKey('onlineApiKey')));
   const [forceCustomPreset, setForceCustomPreset] = useState(false);
   const [onlineSaved, setOnlineSaved] = useState(false);
 
+  const currentEditSlot = providerSlots[editingSlotIdx] || providerSlots[0];
   const matchedOnlinePreset = ONLINE_PROVIDER_PRESETS.find(
     (p) =>
       p.id !== 'custom' &&
-      (onlineBaseUrl.trim() === p.url ||
-        (p.id === 'gemini' && onlineBaseUrl.trim() === 'https://generativelanguage.googleapis.com/v1beta'))
+      ((currentEditSlot?.baseUrl || '').trim() === p.url ||
+        (p.id === 'gemini' && (currentEditSlot?.baseUrl || '').trim() === 'https://generativelanguage.googleapis.com/v1beta'))
   );
   const activeOnlinePreset = forceCustomPreset
     ? ONLINE_PROVIDER_PRESETS[ONLINE_PROVIDER_PRESETS.length - 1]
     : matchedOnlinePreset || ONLINE_PROVIDER_PRESETS[ONLINE_PROVIDER_PRESETS.length - 1];
 
   useEffect(() => {
-    const nextKey = localStorage.getItem(scopedKey('onlineApiKey')) || '';
+    const nextSlots = loadStoredSlots();
+    setProviderSlots(nextSlots);
+    const nextChoice = localStorage.getItem(scopedKey('onlineActiveChoice')) || 'auto';
+    setActiveProviderChoice(nextChoice);
+    const nextKey = localStorage.getItem(scopedKey('onlineApiKey')) || nextSlots[0]?.apiKey || '';
     setOnlineApiKey(nextKey);
     setOnlineBaseUrl(
-      localStorage.getItem(scopedKey('onlineBaseUrl')) || 'https://generativelanguage.googleapis.com/v1beta/openai'
+      localStorage.getItem(scopedKey('onlineBaseUrl')) || nextSlots[0]?.baseUrl || 'https://generativelanguage.googleapis.com/v1beta/openai'
     );
-    setOnlineModel(localStorage.getItem(scopedKey('onlineModel')) || 'gemini-3.5-flash-lite');
+    setOnlineModel(localStorage.getItem(scopedKey('onlineModel')) || nextSlots[0]?.model || 'gemini-3.5-flash-lite');
     setUseWebSearch(localStorage.getItem(scopedKey('useWebSearch')) !== 'false');
-    setIsEditingOnline(!nextKey);
-  }, [userScope]);
+    setIsEditingOnline(!nextKey && !nextSlots.some((s) => (s.apiKey || '').trim()));
+  }, [userScope, loadStoredSlots]);
 
   const [documents, setDocuments] = useState([]);
   const [threads, setThreads] = useState([]);
@@ -284,15 +398,18 @@ export default function ChatView({ onInspectCitation }) {
   const toolsMenuRef = useRef(null);
 
   useEffect(() => {
-    if (!toolsMenuOpen) return;
+    if (!toolsMenuOpen && !providerMenuOpen) return;
     const handleOutside = (e) => {
       if (toolsMenuRef.current && !toolsMenuRef.current.contains(e.target)) {
         setToolsMenuOpen(false);
       }
+      if (providerMenuRef.current && !providerMenuRef.current.contains(e.target)) {
+        setProviderMenuOpen(false);
+      }
     };
     document.addEventListener('mousedown', handleOutside);
     return () => document.removeEventListener('mousedown', handleOutside);
-  }, [toolsMenuOpen]);
+  }, [toolsMenuOpen, providerMenuOpen]);
 
   useEffect(() => {
     fetchDocuments();
@@ -511,9 +628,16 @@ export default function ChatView({ onInspectCitation }) {
           similarityThreshold: Number(similarityThreshold),
           mode: aiMode,
           useWebSearch,
-          onlineApiKey: onlineApiKey || null,
-          onlineBaseUrl: onlineBaseUrl || null,
-          onlineModel: onlineModel || null,
+          onlineAutoFallback: activeProviderChoice === 'auto',
+          onlineProviders:
+            activeProviderChoice === 'auto'
+              ? configuredSlots
+              : selectedSlot && (selectedSlot.apiKey || '').trim()
+              ? [selectedSlot]
+              : [],
+          onlineApiKey: effectiveOnlineApiKey || null,
+          onlineBaseUrl: effectiveOnlineBaseUrl || null,
+          onlineModel: effectiveOnlineModel || null,
           localContextChunks,
         }),
       });
@@ -595,6 +719,9 @@ export default function ChatView({ onInspectCitation }) {
                       payload.onlineApiKeyConfigured !== undefined
                         ? payload.onlineApiKeyConfigured
                         : m.onlineApiKeyConfigured,
+                    usedProvider: payload.usedProvider || m.usedProvider,
+                    usedModel: payload.usedModel || m.usedModel,
+                    fallbackFrom: payload.fallbackFrom || m.fallbackFrom,
                     latency: {
                       retrievalMs: payload.retrievalMs,
                       generationMs: payload.generationMs,
@@ -1002,7 +1129,7 @@ export default function ChatView({ onInspectCitation }) {
       {
         id: 'welcome',
         role: 'assistant',
-        text: "### Ready for your next study topic! 🎓\n\nAsk questions about your uploaded notes or select a past conversation from the sidebar.",
+        text: buildWelcomeText(aiMode),
         citations: [],
         latency: null,
         studyMode,
@@ -1091,7 +1218,10 @@ export default function ChatView({ onInspectCitation }) {
   };
 
   return (
-    <div className="flex h-[calc(100dvh-108px)] lg:h-[calc(100dvh-64px)] w-full overflow-hidden bg-[#F8FAFC] dark:bg-[#090D16] transition-colors duration-200">
+    <div
+      data-ai-mode={normalizedAiMode}
+      className="flex h-[calc(100dvh-108px)] lg:h-[calc(100dvh-64px)] w-full overflow-hidden bg-[#F8FAFC] dark:bg-[#090D16] transition-colors duration-200"
+    >
       {/* Collapsible ChatGPT-Style History Sidebar */}
       <HistoryDrawer
         isOpen={historyOpen}
@@ -1117,6 +1247,8 @@ export default function ChatView({ onInspectCitation }) {
           className={`bg-slate-900 border rounded-xl px-2.5 sm:px-3.5 py-2 flex flex-wrap items-center justify-between text-xs gap-2 shrink-0 transition-colors duration-300 ${
             isOnline
               ? 'border-violet-500/40 shadow-sm shadow-violet-500/10'
+              : isAuto
+              ? 'border-sky-500/35 shadow-sm shadow-amber-500/10'
               : 'border-emerald-500/35 shadow-sm shadow-emerald-500/10'
           }`}
         >
@@ -1156,12 +1288,88 @@ export default function ChatView({ onInspectCitation }) {
                 </select>
               </>
             ) : (
-              <div
-                className="h-8 inline-flex items-center gap-1.5 text-[11px] font-medium text-indigo-300 px-2.5 bg-indigo-500/10 border border-indigo-500/20 rounded-lg whitespace-nowrap shrink-0"
-                title={`Online mode (${onlineModel || 'Cloud AI'}) — No offline PDF connection`}
-              >
-                <Globe className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
-                <span>{formatModelLabel(onlineModel)}</span>
+              <div className="relative" ref={providerMenuRef}>
+                <button
+                  type="button"
+                  onClick={() => setProviderMenuOpen((o) => !o)}
+                  className="h-8 inline-flex items-center gap-1.5 text-[11px] font-medium text-indigo-300 px-2.5 bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/25 rounded-lg whitespace-nowrap shrink-0 transition"
+                  title={
+                    activeProviderChoice === 'auto' && configuredSlots.length > 0
+                      ? `Auto Fallback (${configuredSlots.map((s) => s.provider).join(' → ')}) — Click to switch`
+                      : `Online mode (${effectiveOnlineModel || 'Cloud AI'}) — Click to switch provider`
+                  }
+                >
+                  <Globe className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                  <span>
+                    {activeProviderChoice === 'auto' && configuredSlots.length > 1
+                      ? `Auto (${selectedSlot?.provider || 'Cloud'})`
+                      : formatModelLabel(effectiveOnlineModel)}
+                  </span>
+                  <ChevronDown className="w-3 h-3 text-indigo-400 shrink-0" />
+                </button>
+
+                {providerMenuOpen && (
+                  <div className="absolute left-0 mt-1.5 w-64 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xl py-1 z-50">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveProviderChoice('auto');
+                        localStorage.setItem(scopedKey('onlineActiveChoice'), 'auto');
+                        setProviderMenuOpen(false);
+                      }}
+                      className={`w-full px-3 py-2 text-left text-xs flex items-center justify-between gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 transition ${
+                        activeProviderChoice === 'auto'
+                          ? 'text-indigo-600 dark:text-indigo-300 font-semibold bg-indigo-500/10'
+                          : 'text-slate-700 dark:text-slate-200'
+                      }`}
+                    >
+                      <span>Auto Fallback (Priority 1 → 3)</span>
+                      {activeProviderChoice === 'auto' && <Check className="w-3.5 h-3.5 shrink-0" />}
+                    </button>
+
+                    <div className="my-1 border-t border-slate-200 dark:border-slate-800" />
+
+                    {providerSlots.map((slot, idx) => {
+                      const hasSlotKey = Boolean((slot.apiKey || '').trim());
+                      const isSelected = activeProviderChoice === slot.id;
+                      return (
+                        <button
+                          key={slot.id}
+                          type="button"
+                          disabled={!hasSlotKey}
+                          onClick={() => {
+                            setActiveProviderChoice(slot.id);
+                            localStorage.setItem(scopedKey('onlineActiveChoice'), slot.id);
+                            setOnlineBaseUrl(slot.baseUrl);
+                            setOnlineModel(slot.model);
+                            setOnlineApiKey(slot.apiKey);
+                            localStorage.setItem(scopedKey('onlineBaseUrl'), slot.baseUrl);
+                            localStorage.setItem(scopedKey('onlineModel'), slot.model);
+                            localStorage.setItem(scopedKey('onlineApiKey'), slot.apiKey);
+                            setProviderMenuOpen(false);
+                          }}
+                          className={`w-full px-3 py-2 text-left text-xs flex items-center justify-between gap-2 transition ${
+                            !hasSlotKey
+                              ? 'opacity-40 cursor-not-allowed text-slate-400'
+                              : isSelected
+                              ? 'text-indigo-600 dark:text-indigo-300 font-semibold bg-indigo-500/10 hover:bg-indigo-500/15'
+                              : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="truncate">
+                              {idx + 1}. {slot.provider}
+                            </div>
+                            <div className="text-[10px] font-mono text-slate-400 truncate">
+                              {hasSlotKey ? slot.model : 'No key configured'}
+                            </div>
+                          </div>
+                          {isSelected && <Check className="w-3.5 h-3.5 shrink-0" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -1342,9 +1550,9 @@ export default function ChatView({ onInspectCitation }) {
               <div className="flex items-center gap-2">
                 <Globe className="w-4 h-4 text-indigo-400" />
                 <span className="font-semibold text-indigo-200">Online ChatGPT Mode Settings</span>
-                {onlineApiKey.trim() ? (
+                {configuredSlots.length > 0 ? (
                   <span className="px-2 py-0.5 bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 rounded-full text-[10px]">
-                    Using your API key
+                    {configuredSlots.length} provider{configuredSlots.length === 1 ? '' : 's'} ready
                   </span>
                 ) : (
                   <span className="text-[10px] text-slate-400">
@@ -1358,7 +1566,7 @@ export default function ChatView({ onInspectCitation }) {
                   checked={useWebSearch}
                   onChange={(e) => {
                     setUseWebSearch(e.target.checked);
-                    localStorage.setItem('useWebSearch', String(e.target.checked));
+                    localStorage.setItem(scopedKey('useWebSearch'), String(e.target.checked));
                   }}
                   className="accent-indigo-500"
                 />
@@ -1368,35 +1576,21 @@ export default function ChatView({ onInspectCitation }) {
 
             {!isEditingOnline ? (
               <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-950/70 border border-slate-800 rounded-lg px-3 py-2">
-                <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-300 min-w-0">
-                  <div>
-                    <span className="text-slate-500">Model: </span>
-                    <span className="font-mono text-indigo-300">{onlineModel}</span>
-                  </div>
-                  <div className="truncate max-w-xs">
-                    <span className="text-slate-500">URL: </span>
-                    <span className="font-mono text-slate-300">{onlineBaseUrl}</span>
-                  </div>
-                  <div className="flex items-center gap-1">
-                    <span className="text-slate-500">Key: </span>
-                    <span className="font-mono text-emerald-300">
-                      {onlineApiKey
-                        ? showOnlineApiKey
-                          ? onlineApiKey
-                          : `${onlineApiKey.slice(0, 6)}••••••${onlineApiKey.slice(-4)}`
-                        : 'Not set'}
+                <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-300 min-w-0">
+                  {providerSlots.map((slot, idx) => (
+                    <span
+                      key={slot.id}
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] ${
+                        slot.enabled !== false && (slot.apiKey || '').trim()
+                          ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                          : 'bg-slate-900 border-slate-800 text-slate-500'
+                      }`}
+                    >
+                      <span className="font-semibold">#{idx + 1}</span>
+                      <span>{slot.provider}</span>
+                      <span className="font-mono opacity-80">({slot.model || 'unset'})</span>
                     </span>
-                    {onlineApiKey && (
-                      <button
-                        type="button"
-                        onClick={() => setShowOnlineApiKey(!showOnlineApiKey)}
-                        className="p-0.5 text-slate-400 hover:text-slate-200 rounded"
-                        title={showOnlineApiKey ? 'Hide API key' : 'Show API key'}
-                      >
-                        {showOnlineApiKey ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
-                      </button>
-                    )}
-                  </div>
+                  ))}
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
@@ -1418,6 +1612,52 @@ export default function ChatView({ onInspectCitation }) {
               </div>
             ) : (
               <>
+                {/* Ordered Priority Slot Tabs (1-3) */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    {providerSlots.map((slot, idx) => {
+                      const hasSlotKey = Boolean((slot.apiKey || '').trim());
+                      const isActiveTab = editingSlotIdx === idx;
+                      return (
+                        <button
+                          key={slot.id}
+                          type="button"
+                          onClick={() => {
+                            setForceCustomPreset(false);
+                            setEditingSlotIdx(idx);
+                          }}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border flex items-center gap-1.5 transition ${
+                            isActiveTab
+                              ? 'bg-indigo-600/25 text-indigo-200 border-indigo-400/50'
+                              : 'bg-slate-950/70 hover:bg-slate-800 text-slate-400 border-slate-800'
+                          }`}
+                        >
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full ${
+                              hasSlotKey && slot.enabled !== false ? 'bg-emerald-400' : 'bg-slate-600'
+                            }`}
+                          />
+                          <span>Priority {idx + 1}: {slot.provider}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <label className="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={currentEditSlot?.enabled !== false}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setProviderSlots((prev) =>
+                          prev.map((s, idx) => (idx === editingSlotIdx ? { ...s, enabled: checked } : s))
+                        );
+                      }}
+                      className="accent-emerald-500"
+                    />
+                    <span>Enabled in fallback chain</span>
+                  </label>
+                </div>
+
                 {/* Quick Provider Presets */}
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="text-[10px] text-slate-400 uppercase tracking-wider font-medium mr-0.5">
@@ -1430,12 +1670,25 @@ export default function ChatView({ onInspectCitation }) {
                         key={preset.id}
                         type="button"
                         onClick={() => {
+                          const shortProvider = preset.label.includes('Gemini')
+                            ? 'Gemini'
+                            : preset.label.includes('Custom')
+                            ? 'Custom AI'
+                            : preset.label;
                           if (preset.id === 'custom') {
                             setForceCustomPreset(true);
+                            setProviderSlots((prev) =>
+                              prev.map((s, idx) => (idx === editingSlotIdx ? { ...s, provider: shortProvider } : s))
+                            );
                           } else {
                             setForceCustomPreset(false);
-                            setOnlineBaseUrl(preset.url);
-                            setOnlineModel(preset.model);
+                            setProviderSlots((prev) =>
+                              prev.map((s, idx) =>
+                                idx === editingSlotIdx
+                                  ? { ...s, provider: shortProvider, baseUrl: preset.url, model: preset.model }
+                                  : s
+                              )
+                            );
                           }
                         }}
                         className={`px-2 py-0.5 rounded-md text-[10px] font-medium border transition ${
@@ -1453,18 +1706,26 @@ export default function ChatView({ onInspectCitation }) {
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <input
                     type="text"
-                    value={onlineBaseUrl}
+                    value={currentEditSlot?.baseUrl || ''}
                     onChange={(e) => {
                       setForceCustomPreset(false);
-                      setOnlineBaseUrl(e.target.value);
+                      const val = e.target.value;
+                      setProviderSlots((prev) =>
+                        prev.map((s, idx) => (idx === editingSlotIdx ? { ...s, baseUrl: val } : s))
+                      );
                     }}
                     placeholder="API Base URL (e.g. https://api.openai.com/v1)"
                     className="bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 outline-none focus:border-indigo-500"
                   />
                   <input
                     type="text"
-                    value={onlineModel}
-                    onChange={(e) => setOnlineModel(e.target.value)}
+                    value={currentEditSlot?.model || ''}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setProviderSlots((prev) =>
+                        prev.map((s, idx) => (idx === editingSlotIdx ? { ...s, model: val } : s))
+                      );
+                    }}
                     placeholder="Model (e.g. gpt-4o-mini)"
                     className="bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 outline-none focus:border-indigo-500"
                   />
@@ -1472,11 +1733,16 @@ export default function ChatView({ onInspectCitation }) {
                     <div className="relative flex-1 min-w-0 flex items-center">
                       <input
                         type={showOnlineApiKey ? 'text' : 'password'}
-                        value={onlineApiKey}
-                        onChange={(e) => setOnlineApiKey(e.target.value)}
+                        value={currentEditSlot?.apiKey || ''}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setProviderSlots((prev) =>
+                            prev.map((s, idx) => (idx === editingSlotIdx ? { ...s, apiKey: val } : s))
+                          );
+                        }}
                         placeholder={activeOnlinePreset.placeholder}
                         className={`w-full bg-slate-950 border border-slate-800 rounded-lg pl-2.5 py-1.5 text-xs text-slate-200 outline-none focus:border-indigo-500 ${
-                          onlineApiKey ? 'pr-16' : 'pr-8'
+                          currentEditSlot?.apiKey ? 'pr-16' : 'pr-8'
                         }`}
                       />
                       <div className="absolute right-1.5 flex items-center gap-1">
@@ -1488,10 +1754,14 @@ export default function ChatView({ onInspectCitation }) {
                         >
                           {showOnlineApiKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                         </button>
-                        {onlineApiKey && (
+                        {currentEditSlot?.apiKey && (
                           <button
                             type="button"
-                            onClick={() => setOnlineApiKey('')}
+                            onClick={() =>
+                              setProviderSlots((prev) =>
+                                prev.map((s, idx) => (idx === editingSlotIdx ? { ...s, apiKey: '' } : s))
+                              )
+                            }
                             className="px-1.5 py-0.5 text-[10px] text-slate-400 hover:text-red-400 hover:bg-red-500/10 rounded"
                             title="Clear API key"
                           >
@@ -1516,14 +1786,12 @@ export default function ChatView({ onInspectCitation }) {
                 </div>
 
                 <div className="flex items-center justify-end gap-2">
-                  {localStorage.getItem(scopedKey('onlineApiKey')) && (
+                  {configuredSlots.length > 0 && (
                     <button
                       type="button"
                       onClick={() => {
                         setForceCustomPreset(false);
-                        setOnlineBaseUrl(localStorage.getItem(scopedKey('onlineBaseUrl')) || 'https://generativelanguage.googleapis.com/v1beta/openai');
-                        setOnlineModel(localStorage.getItem(scopedKey('onlineModel')) || 'gemini-3.5-flash-lite');
-                        setOnlineApiKey(localStorage.getItem(scopedKey('onlineApiKey')) || '');
+                        setProviderSlots(loadStoredSlots());
                         setIsEditingOnline(false);
                       }}
                       className="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs transition"
@@ -1534,15 +1802,27 @@ export default function ChatView({ onInspectCitation }) {
                   <button
                     type="button"
                     onClick={() => {
-                      localStorage.setItem(scopedKey('onlineBaseUrl'), onlineBaseUrl.trim());
-                      localStorage.setItem(scopedKey('onlineModel'), onlineModel.trim());
-                      if (onlineApiKey.trim()) {
-                        localStorage.setItem(scopedKey('onlineApiKey'), onlineApiKey.trim());
+                      const cleanedSlots = providerSlots.map((s) => ({
+                        ...s,
+                        baseUrl: (s.baseUrl || '').trim(),
+                        model: (s.model || '').trim(),
+                        apiKey: (s.apiKey || '').trim(),
+                      }));
+                      setProviderSlots(cleanedSlots);
+                      localStorage.setItem(scopedKey('onlineProviderSlots'), JSON.stringify(cleanedSlots));
+
+                      const primary = cleanedSlots.find((s) => s.enabled !== false && s.apiKey) || cleanedSlots[0];
+                      localStorage.setItem(scopedKey('onlineBaseUrl'), primary.baseUrl);
+                      localStorage.setItem(scopedKey('onlineModel'), primary.model);
+                      if (primary.apiKey) {
+                        localStorage.setItem(scopedKey('onlineApiKey'), primary.apiKey);
                       } else {
                         localStorage.removeItem(scopedKey('onlineApiKey'));
                       }
                       localStorage.setItem(scopedKey('useWebSearch'), String(useWebSearch));
-                      setOnlineApiKey(onlineApiKey.trim());
+                      setOnlineBaseUrl(primary.baseUrl);
+                      setOnlineModel(primary.model);
+                      setOnlineApiKey(primary.apiKey);
                       setForceCustomPreset(false);
                       setIsEditingOnline(false);
                       setOnlineSaved(true);
@@ -1670,8 +1950,10 @@ export default function ChatView({ onInspectCitation }) {
           onScroll={handleMessagesScroll}
           className={`relative flex-1 overflow-y-auto bg-[#FFFFFF] dark:bg-slate-900/60 border rounded-2xl p-4 space-y-4 transition-colors duration-300 ${
             isOnline
-              ? 'border-[#E2E8F0] dark:border-violet-500/30'
-              : 'border-[#E2E8F0] dark:border-emerald-500/25'
+              ? 'border-violet-200 dark:border-violet-500/30'
+              : isAuto
+              ? 'border-sky-200 dark:border-sky-500/25'
+              : 'border-emerald-200 dark:border-emerald-500/25'
           }`}
         >
           {messages.map((msg, msgIdx) => (
@@ -1683,8 +1965,14 @@ export default function ChatView({ onInspectCitation }) {
             >
               {msg.role === 'assistant' && (
                 <div
-                  className="w-7 h-7 rounded-xl bg-blue-500/10 dark:bg-blue-500/15 border border-blue-500/25 flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0 mt-0.5"
-                  title="Offline Second Brain AI"
+                  className={`w-7 h-7 rounded-xl border flex items-center justify-center shrink-0 mt-0.5 ${
+                    isOnline
+                      ? 'bg-violet-500/10 dark:bg-violet-500/15 border-violet-500/30 text-violet-600 dark:text-violet-400'
+                      : isAuto
+                      ? 'bg-sky-500/10 dark:bg-amber-500/15 border-sky-500/30 dark:border-amber-500/30 text-sky-600 dark:text-amber-400'
+                      : 'bg-emerald-500/10 dark:bg-emerald-500/15 border-emerald-500/30 text-emerald-600 dark:text-emerald-400'
+                  }`}
+                  title={isOnline ? 'Online Cloud AI' : isAuto ? 'Hybrid Auto AI' : 'Offline Second Brain AI'}
                 >
                   <Brain className="w-3.5 h-3.5" />
                 </div>
@@ -1695,6 +1983,8 @@ export default function ChatView({ onInspectCitation }) {
                   msg.role === 'user'
                     ? isOnline
                       ? 'bg-violet-600 text-white rounded-tr-none'
+                      : isAuto
+                      ? 'bg-sky-600 text-white rounded-tr-none'
                       : 'bg-emerald-600 text-white rounded-tr-none'
                     : 'bg-[#F8FAFC] dark:bg-slate-900 border border-[#E2E8F0] dark:border-slate-800 text-[#0F172A] dark:text-slate-200 rounded-tl-none shadow-sm dark:shadow-md'
                 }`}
@@ -1743,11 +2033,11 @@ export default function ChatView({ onInspectCitation }) {
                       </ReactMarkdown>
                     ) : msg.isStreaming ? (
                       <div className="flex items-center gap-2 text-[#334155] dark:text-slate-400">
-                        <span>Searching documents</span>
+                        <span>{isOnline ? 'Contacting cloud model...' : 'Searching documents...'}</span>
                         <span className="inline-flex gap-0.5">
-                          <span className="w-1 h-1 rounded-full bg-blue-500 animate-bounce [animation-delay:-0.2s]" />
-                          <span className="w-1 h-1 rounded-full bg-blue-500 animate-bounce [animation-delay:-0.1s]" />
-                          <span className="w-1 h-1 rounded-full bg-blue-500 animate-bounce" />
+                          <span className={`w-1 h-1 rounded-full animate-bounce [animation-delay:-0.2s] ${isOnline ? 'bg-violet-500' : isAuto ? 'bg-sky-500' : 'bg-emerald-500'}`} />
+                          <span className={`w-1 h-1 rounded-full animate-bounce [animation-delay:-0.1s] ${isOnline ? 'bg-violet-500' : isAuto ? 'bg-sky-500' : 'bg-emerald-500'}`} />
+                          <span className={`w-1 h-1 rounded-full animate-bounce ${isOnline ? 'bg-violet-500' : isAuto ? 'bg-sky-500' : 'bg-emerald-500'}`} />
                         </span>
                       </div>
                     ) : null}
@@ -1758,6 +2048,13 @@ export default function ChatView({ onInspectCitation }) {
                       <div className="pt-1 text-[11px] font-medium text-amber-600 dark:text-amber-400 flex items-center gap-1.5">
                         <Square className="w-2.5 h-2.5 fill-current" />
                         <span>Response stopped</span>
+                      </div>
+                    )}
+                    {msg.fallbackFrom && msg.usedProvider && (
+                      <div className="pt-1">
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/10 border border-amber-500/25 text-[10px] font-medium text-amber-700 dark:text-amber-300">
+                          Answered by {msg.usedProvider} ({msg.fallbackFrom})
+                        </span>
                       </div>
                     )}
                   </div>
@@ -1833,15 +2130,23 @@ export default function ChatView({ onInspectCitation }) {
           ))}
           {loading && !streamingActive && (
             <div className="flex items-start gap-2.5">
-              <div className="w-7 h-7 rounded-xl bg-blue-500/10 dark:bg-blue-500/15 border border-blue-500/25 flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0 mt-0.5">
+              <div
+                className={`w-7 h-7 rounded-xl border flex items-center justify-center shrink-0 mt-0.5 ${
+                  isOnline
+                    ? 'bg-violet-500/10 dark:bg-violet-500/15 border-violet-500/30 text-violet-600 dark:text-violet-400'
+                    : isAuto
+                    ? 'bg-sky-500/10 dark:bg-amber-500/15 border-sky-500/30 dark:border-amber-500/30 text-sky-600 dark:text-amber-400'
+                    : 'bg-emerald-500/10 dark:bg-emerald-500/15 border-emerald-500/30 text-emerald-600 dark:text-emerald-400'
+                }`}
+              >
                 <Brain className="w-3.5 h-3.5 animate-pulse" />
               </div>
               <div className="flex items-center gap-2 p-3.5 bg-[#F8FAFC] dark:bg-slate-900 border border-[#E2E8F0] dark:border-slate-800 rounded-2xl rounded-tl-none w-fit text-xs text-[#334155] dark:text-slate-300 shadow-sm">
-                <span>Searching documents</span>
+                <span>{isOnline ? 'Contacting cloud model...' : 'Searching documents...'}</span>
                 <span className="inline-flex gap-0.5">
-                  <span className="w-1 h-1 rounded-full bg-blue-500 animate-bounce [animation-delay:-0.2s]" />
-                  <span className="w-1 h-1 rounded-full bg-blue-500 animate-bounce [animation-delay:-0.1s]" />
-                  <span className="w-1 h-1 rounded-full bg-blue-500 animate-bounce" />
+                  <span className={`w-1 h-1 rounded-full animate-bounce [animation-delay:-0.2s] ${isOnline ? 'bg-violet-500' : isAuto ? 'bg-sky-500' : 'bg-emerald-500'}`} />
+                  <span className={`w-1 h-1 rounded-full animate-bounce [animation-delay:-0.1s] ${isOnline ? 'bg-violet-500' : isAuto ? 'bg-sky-500' : 'bg-emerald-500'}`} />
+                  <span className={`w-1 h-1 rounded-full animate-bounce ${isOnline ? 'bg-violet-500' : isAuto ? 'bg-sky-500' : 'bg-emerald-500'}`} />
                 </span>
               </div>
             </div>

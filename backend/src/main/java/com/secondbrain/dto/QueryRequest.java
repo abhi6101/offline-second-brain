@@ -27,7 +27,33 @@ public class QueryRequest {
 
     private String onlineModel;
 
+    private Boolean onlineAutoFallback = false;
+
+    private List<OnlineProviderConfig> onlineProviders;
+
     private List<LocalChunkDto> localContextChunks;
+
+    public static class OnlineProviderConfig {
+        private String id;
+        private String provider;
+        private String baseUrl;
+        private String model;
+        private String apiKey;
+        private Boolean enabled = true;
+
+        public String getId() { return id; }
+        public void setId(String id) { this.id = id; }
+        public String getProvider() { return provider; }
+        public void setProvider(String provider) { this.provider = provider; }
+        public String getBaseUrl() { return baseUrl; }
+        public void setBaseUrl(String baseUrl) { this.baseUrl = baseUrl; }
+        public String getModel() { return model; }
+        public void setModel(String model) { this.model = model; }
+        public String getApiKey() { return apiKey; }
+        public void setApiKey(String apiKey) { this.apiKey = apiKey; }
+        public Boolean getEnabled() { return enabled; }
+        public void setEnabled(Boolean enabled) { this.enabled = enabled; }
+    }
 
     public static class LocalChunkDto {
         private String docId;
@@ -96,6 +122,12 @@ public class QueryRequest {
 
     public String getOnlineModel() { return onlineModel; }
     public void setOnlineModel(String onlineModel) { this.onlineModel = onlineModel; }
+
+    public Boolean getOnlineAutoFallback() { return onlineAutoFallback; }
+    public void setOnlineAutoFallback(Boolean onlineAutoFallback) { this.onlineAutoFallback = onlineAutoFallback; }
+
+    public List<OnlineProviderConfig> getOnlineProviders() { return onlineProviders; }
+    public void setOnlineProviders(List<OnlineProviderConfig> onlineProviders) { this.onlineProviders = onlineProviders; }
 
     public List<LocalChunkDto> getLocalContextChunks() { return localContextChunks; }
     public void setLocalContextChunks(List<LocalChunkDto> localContextChunks) { this.localContextChunks = localContextChunks; }

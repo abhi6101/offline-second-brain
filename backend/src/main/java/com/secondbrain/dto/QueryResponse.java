@@ -18,6 +18,9 @@ public class QueryResponse {
     private boolean autoFallbackUsed;
     private String offlineNote;
     private boolean onlineApiKeyConfigured;
+    private String usedProvider;
+    private String usedModel;
+    private String fallbackFrom;
 
     public QueryResponse() {}
     public QueryResponse(String queryId, String answer, List<CitationDto> citations, double retrievalMs, double generationMs) {
@@ -80,4 +83,13 @@ public class QueryResponse {
 
     public boolean isOnlineApiKeyConfigured() { return onlineApiKeyConfigured; }
     public void setOnlineApiKeyConfigured(boolean onlineApiKeyConfigured) { this.onlineApiKeyConfigured = onlineApiKeyConfigured; }
+
+    public String getUsedProvider() { return usedProvider; }
+    public void setUsedProvider(String usedProvider) { this.usedProvider = usedProvider; }
+
+    public String getUsedModel() { return usedModel; }
+    public void setUsedModel(String usedModel) { this.usedModel = usedModel; }
+
+    public String getFallbackFrom() { return fallbackFrom; }
+    public void setFallbackFrom(String fallbackFrom) { this.fallbackFrom = fallbackFrom; }
 }

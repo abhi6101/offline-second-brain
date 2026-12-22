@@ -2,21 +2,25 @@ package com.secondbrain.generation;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.secondbrain.dto.QueryRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.io.BufferedReader;
+import java.io.IOException;
 import java.io.InputStreamReader;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 /**
@@ -49,6 +53,64 @@ public class OnlineAiService {
     public boolean hasApiKey(String requestApiKey) {
         return (requestApiKey != null && !requestApiKey.isBlank())
                 || (defaultApiKey != null && !defaultApiKey.isBlank());
+    }
+
+    public boolean hasAnyApiKey(QueryRequest request) {
+        if (request == null) return hasApiKey(null);
+        if (request.getOnlineProviders() != null) {
+            boolean anySlot = request.getOnlineProviders().stream()
+                    .anyMatch(p -> p != null
+                            && !Boolean.FALSE.equals(p.getEnabled())
+                            && p.getApiKey() != null
+                            && !p.getApiKey().isBlank());
+            if (anySlot) return true;
+        }
+        return hasApiKey(request.getOnlineApiKey());
+    }
+
+    public record ProviderAttemptResult(String answer, String usedProvider, String usedModel, String fallbackFrom) {}
+
+    public static class OnlineApiException extends RuntimeException {
+        private final int statusCode;
+        private final String providerName;
+
+        public OnlineApiException(int statusCode, String providerName, String message) {
+            super(message);
+            this.statusCode = statusCode;
+            this.providerName = providerName != null && !providerName.isBlank() ? providerName : "Online AI";
+        }
+
+        public int getStatusCode() { return statusCode; }
+        public String getProviderName() { return providerName; }
+
+        public boolean isAuthError() {
+            return statusCode == 401 || statusCode == 403;
+        }
+
+        public boolean isRecoverable() {
+            return statusCode == 429 || (statusCode >= 500 && statusCode < 600) || statusCode == 0;
+        }
+
+        public String reasonSummary() {
+            if (statusCode == 429) return "rate-limited";
+            if (statusCode >= 500 && statusCode < 600) return "server error";
+            if (statusCode == 0) return "timed out";
+            return "HTTP " + statusCode;
+        }
+    }
+
+    public String inferProviderLabel(String baseUrl, String explicitProvider) {
+        if (explicitProvider != null && !explicitProvider.isBlank()) {
+            return explicitProvider.trim();
+        }
+        String lower = baseUrl != null ? baseUrl.toLowerCase(Locale.ROOT) : "";
+        if (lower.contains("generativelanguage.googleapis.com")) return "Gemini";
+        if (lower.contains("api.groq.com")) return "Groq";
+        if (lower.contains("api.openai.com")) return "OpenAI";
+        if (lower.contains("openrouter.ai")) return "OpenRouter";
+        if (lower.contains("api.deepseek.com")) return "DeepSeek";
+        if (lower.contains("api.together.xyz")) return "Together AI";
+        return "Custom AI";
     }
 
     /**
@@ -125,14 +187,118 @@ public class OnlineAiService {
     }
 
     /**
+     * Executes an OpenAI-compatible request across ordered provider slots when Auto Fallback is enabled.
+     * Falls back only on recoverable errors (429, 5xx, timeouts/network) before tokens are emitted.
+     * Never silently falls back on 401/403 authentication errors.
+     */
+    public ProviderAttemptResult streamWithFallback(String systemPrompt,
+                                                    String userPrompt,
+                                                    QueryRequest request,
+                                                    Consumer<String> onToken) throws Exception {
+        boolean autoFallback = request != null && Boolean.TRUE.equals(request.getOnlineAutoFallback());
+        List<QueryRequest.OnlineProviderConfig> candidates = new ArrayList<>();
+
+        if (request != null && request.getOnlineProviders() != null) {
+            for (QueryRequest.OnlineProviderConfig slot : request.getOnlineProviders()) {
+                if (slot != null
+                        && !Boolean.FALSE.equals(slot.getEnabled())
+                        && slot.getApiKey() != null
+                        && !slot.getApiKey().isBlank()) {
+                    candidates.add(slot);
+                }
+            }
+        }
+
+        if (candidates.isEmpty()) {
+            QueryRequest.OnlineProviderConfig single = new QueryRequest.OnlineProviderConfig();
+            single.setBaseUrl(request != null ? request.getOnlineBaseUrl() : null);
+            single.setModel(request != null ? request.getOnlineModel() : null);
+            single.setApiKey(request != null ? request.getOnlineApiKey() : null);
+            single.setProvider(inferProviderLabel(single.getBaseUrl(), null));
+            candidates.add(single);
+        } else if (!autoFallback && candidates.size() > 1) {
+            candidates = List.of(candidates.get(0));
+        }
+
+        String firstFailedReason = null;
+        OnlineApiException lastRecoverable = null;
+
+        for (int i = 0; i < candidates.size(); i++) {
+            QueryRequest.OnlineProviderConfig slot = candidates.get(i);
+            String baseUrl = (slot.getBaseUrl() != null && !slot.getBaseUrl().isBlank())
+                    ? slot.getBaseUrl().trim()
+                    : defaultBaseUrl.trim();
+            String model = (slot.getModel() != null && !slot.getModel().isBlank())
+                    ? slot.getModel().trim()
+                    : defaultModel.trim();
+            String apiKey = (slot.getApiKey() != null && !slot.getApiKey().isBlank())
+                    ? slot.getApiKey().trim()
+                    : defaultApiKey.trim();
+            String providerName = inferProviderLabel(baseUrl, slot.getProvider());
+
+            if (baseUrl.contains("generativelanguage.googleapis.com") && "gemini-2.5-flash".equalsIgnoreCase(model)) {
+                model = "gemini-3.5-flash-lite";
+            }
+
+            AtomicInteger emittedCount = new AtomicInteger(0);
+            try {
+                String answer = streamOpenAiCompatible(
+                        systemPrompt,
+                        userPrompt,
+                        baseUrl,
+                        model,
+                        apiKey,
+                        providerName,
+                        tok -> {
+                            emittedCount.incrementAndGet();
+                            onToken.accept(tok);
+                        }
+                );
+                return new ProviderAttemptResult(answer, providerName, model, firstFailedReason);
+            } catch (OnlineApiException ex) {
+                if (ex.isAuthError()) {
+                    throw new OnlineApiException(
+                            ex.getStatusCode(),
+                            providerName,
+                            "Authentication failed for " + providerName + " (HTTP " + ex.getStatusCode() + "). Please check your API key."
+                    );
+                }
+                if (autoFallback && ex.isRecoverable() && emittedCount.get() == 0 && i < candidates.size() - 1) {
+                    if (firstFailedReason == null) {
+                        firstFailedReason = providerName + " " + ex.reasonSummary();
+                    }
+                    logger.warn("Online provider {} failed ({}); falling back to next configured provider.",
+                            providerName, ex.getStatusCode() == 0 ? "timeout/network" : "HTTP " + ex.getStatusCode());
+                    lastRecoverable = ex;
+                    continue;
+                }
+                throw ex;
+            }
+        }
+
+        if (lastRecoverable != null) {
+            throw lastRecoverable;
+        }
+        throw new OnlineApiException(0, "Online AI", "All configured online providers failed.");
+    }
+
+    /**
      * Calls an OpenAI-compatible /chat/completions endpoint with streaming SSE enabled.
      */
     public String streamOpenAiCompatible(String systemPrompt, String userPrompt,
                                          String overrideBaseUrl, String overrideModel, String overrideApiKey,
                                          Consumer<String> onToken) throws Exception {
+        return streamOpenAiCompatible(systemPrompt, userPrompt, overrideBaseUrl, overrideModel, overrideApiKey, null, onToken);
+    }
+
+    public String streamOpenAiCompatible(String systemPrompt, String userPrompt,
+                                         String overrideBaseUrl, String overrideModel, String overrideApiKey,
+                                         String providerLabel,
+                                         Consumer<String> onToken) throws Exception {
         String apiKey = (overrideApiKey != null && !overrideApiKey.isBlank()) ? overrideApiKey.trim() : defaultApiKey.trim();
         String baseUrl = (overrideBaseUrl != null && !overrideBaseUrl.isBlank()) ? overrideBaseUrl.trim() : defaultBaseUrl.trim();
         String model = (overrideModel != null && !overrideModel.isBlank()) ? overrideModel.trim() : defaultModel.trim();
+        String providerName = inferProviderLabel(baseUrl, providerLabel);
 
         if (baseUrl.contains("generativelanguage.googleapis.com") && "gemini-2.5-flash".equalsIgnoreCase(model)) {
             model = "gemini-3.5-flash-lite";
@@ -160,10 +326,19 @@ public class OnlineAiService {
                 .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(body)))
                 .build();
 
-        HttpResponse<java.io.InputStream> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofInputStream());
+        HttpResponse<java.io.InputStream> resp;
+        try {
+            resp = httpClient.send(req, HttpResponse.BodyHandlers.ofInputStream());
+        } catch (HttpTimeoutException e) {
+            throw new OnlineApiException(0, providerName, providerName + " request timed out.");
+        } catch (IOException e) {
+            throw new OnlineApiException(0, providerName, providerName + " connection failed: " + e.getMessage());
+        }
+
         if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
             String errBody = new String(resp.body().readAllBytes(), StandardCharsets.UTF_8);
-            throw new RuntimeException("Online AI API returned HTTP " + resp.statusCode() + ": " + errBody);
+            throw new OnlineApiException(resp.statusCode(), providerName,
+                    providerName + " API returned HTTP " + resp.statusCode() + ": " + errBody);
         }
 
         StringBuilder full = new StringBuilder();
